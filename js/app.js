@@ -138,7 +138,7 @@ function updateGenerationLabelsPosition(transform) {
   if (!svgEl || !transform) return;
 
   const { x, k } = transform;
-  const stickyX = Math.min(Math.max(54, (-x + 22) / k), 2480);
+  const stickyX = Math.min(Math.max(54, (-x + 22) / k), 3680);
 
   svgEl.querySelectorAll(".gen-sticky-label").forEach(el => {
     el.setAttribute("x", String(stickyX));
@@ -176,7 +176,7 @@ function renderTreeGraph() {
       const rect = document.createElementNS("http://www.w3.org/2000/svg", "rect");
       rect.setAttribute("x", "30");
       rect.setAttribute("y", String(bandTopY));
-      rect.setAttribute("width", "2840");
+      rect.setAttribute("width", "4060");
       rect.setAttribute("height", "138");
       rect.setAttribute("rx", "24");
       rect.setAttribute("fill", "rgba(241, 245, 249, 0.55)");
@@ -186,7 +186,7 @@ function renderTreeGraph() {
     const guideLine = document.createElementNS("http://www.w3.org/2000/svg", "line");
     guideLine.setAttribute("x1", "48");
     guideLine.setAttribute("y1", String(bandTopY));
-    guideLine.setAttribute("x2", "2850");
+    guideLine.setAttribute("x2", "4070");
     guideLine.setAttribute("y2", String(bandTopY));
     guideLine.setAttribute("stroke", "rgba(148, 163, 184, 0.28)");
     guideLine.setAttribute("stroke-width", "1");
@@ -298,7 +298,7 @@ function renderTreeGraph() {
           y2,
           branch: chosenBranch,
           isDirect: anyDirect,
-          isStep: false,
+          isStep: conns.some(c => c.type === "step"),
           dimmed: !(matchParents && matchTarget)
         });
         return;
@@ -408,7 +408,8 @@ function renderTreeGraph() {
 
     [
       { x: 1480, anchor: "middle", anchorCenter: 1480 },
-      { x: 2840, anchor: "end", anchorCenter: 2760 }
+      { x: 2760, anchor: "middle", anchorCenter: 2760 },
+      { x: 4050, anchor: "end", anchorCenter: 3960 }
     ].forEach(marker => {
       const repeatText = document.createElementNS("http://www.w3.org/2000/svg", "text");
       repeatText.setAttribute("class", "gen-repeat-label");
@@ -453,6 +454,9 @@ function renderTreeGraph() {
     if (person.branch === "root") {
       card.style.backgroundColor = "#0f172a";
       card.style.color = "#ffffff";
+    } else if (person.isHypothesis) {
+      card.style.borderStyle = "dashed";
+      card.style.backgroundColor = "#fffdf5";
     }
 
     const initial = escapeHtml((person.shortName || person.name || "Р").trim().charAt(0));
@@ -469,9 +473,12 @@ function renderTreeGraph() {
       ${avatarHtml}
       <div class="min-w-0 flex-1">
         <div class="flex items-center justify-between gap-1">
-          <span class="text-[9px] font-bold uppercase tracking-wider px-1.5 py-0.5 rounded" style="background-color: ${escapeHtml(meta.badgeBg)}; color: ${escapeHtml(meta.badgeText)}">
-            ${escapeHtml(person.genRoman.replace(" покоління", " пок."))}
-          </span>
+          <div class="flex items-center gap-1 min-w-0">
+            <span class="text-[9px] font-bold uppercase tracking-wider px-1.5 py-0.5 rounded whitespace-nowrap" style="background-color: ${escapeHtml(meta.badgeBg)}; color: ${escapeHtml(meta.badgeText)}">
+              ${escapeHtml(person.genRoman.replace(" покоління", " пок."))}
+            </span>
+            ${person.isHypothesis ? '<span class="text-[8.5px] font-bold px-1.5 py-0.5 rounded bg-amber-100 text-amber-800 border border-amber-300/80 whitespace-nowrap" title="Ймовірно, не підтверджено">~ ймовірно</span>' : ''}
+          </div>
           <div class="flex items-center gap-1 text-[10px]">
             ${person.photo && person.secondPhoto ? '<span title="2 архівні портрети (відкрийте картку)">📷×2</span>' : (person.photo ? '<span title="Є архівне фото">📷</span>' : '')}
             ${person.docImage ? '<span title="Є оцифрований документ">📜</span>' : ''}
@@ -633,6 +640,23 @@ function getConnectedRelatives(personId) {
     }
   });
 
+  // Also include siblings sharing at least one parent
+  const parentIds = new Set(TREE_CONNECTIONS.filter(c => c.to === personId).map(c => c.from));
+  if (parentIds.size > 0) {
+    TREE_CONNECTIONS.forEach(conn => {
+      if (parentIds.has(conn.from) && conn.to !== personId && PEOPLE_DATA[conn.to] && !seen.has(conn.to)) {
+        seen.add(conn.to);
+        const sib = PEOPLE_DATA[conn.to];
+        const isHyp = Boolean(sib.isHypothesis) || conn.type === "step";
+        relatives.push({
+          id: conn.to,
+          rel: isHyp ? "Брат / сестра (ймовірно)" : "Брат / сестра",
+          person: sib
+        });
+      }
+    });
+  }
+
   return relatives;
 }
 
@@ -696,7 +720,13 @@ function splitBioSentences(text) {
 
 function formatBioLeadIn(text) {
   const escaped = escapeHtml(text);
-  return escaped.replace(/^([А-ЯІЇЄҐA-Z][^:.!?]{1,48}:)(\s+)/, '<strong class="font-semibold text-slate-900">$1</strong>$2');
+  if (/^Ймовірно,\s*не підтверджено[^:]{0,28}:/.test(escaped)) {
+    return escaped.replace(/^(Ймовірно,\s*не підтверджено[^:]{0,28}:)(\s+)/, '<strong class="font-semibold text-amber-800">$1</strong>$2');
+  }
+  if (/^Підтверджено документом:/.test(escaped)) {
+    return escaped.replace(/^(Підтверджено документом:)(\s+)/, '<strong class="font-semibold text-emerald-800">$1</strong>$2');
+  }
+  return escaped.replace(/^([А-ЯІЇЄҐA-Z][^:.!?]{1,52}:)(\s+)/, '<strong class="font-semibold text-slate-900">$1</strong>$2');
 }
 
 function renderFormattedBiography(container, rawFacts) {
