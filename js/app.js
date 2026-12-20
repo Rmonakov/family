@@ -32,9 +32,27 @@ function escapeHtml(val) {
     .replace(/'/g, "&#39;");
 }
 
+function linkifySafeHtml(escapedHtml) {
+  // 1. Convert explicit Markdown-style [Label](https://...) links safely
+  let out = escapedHtml.replace(
+    /\[([^\[\]]{1,120})\]\((https:\/\/[^\s)<>"']+)\)/g,
+    (_, label, url) => `<a href="${url}" target="_blank" rel="noopener noreferrer" class="source-ext-link">${label} ↗</a>`
+  );
+  // 2. Convert any remaining bare https:// URLs not already inside href="..."
+  out = out.replace(
+    /(^|[\s(—–•·])(https:\/\/[^\s)<>"']+)/g,
+    (match, prefix, rawUrl) => {
+      const cleanUrl = rawUrl.replace(/[.,;:!?]+$/, "");
+      const trail = rawUrl.slice(cleanUrl.length);
+      return `${prefix}<a href="${cleanUrl}" target="_blank" rel="noopener noreferrer" class="source-ext-link">${cleanUrl} ↗</a>${trail}`;
+    }
+  );
+  return out;
+}
+
 function sanitizeHtml(val) {
   const escaped = escapeHtml(val);
-  return escaped
+  const formatted = escaped
     .replace(/&lt;strong&gt;/gi, "<strong>")
     .replace(/&lt;\/strong&gt;/gi, "</strong>")
     .replace(/&lt;em&gt;/gi, "<em>")
@@ -44,6 +62,7 @@ function sanitizeHtml(val) {
       /&lt;strong\s+class=&quot;([a-zA-Z0-9_\-\s]+)&quot;&gt;/gi,
       '<strong class="$1">'
     );
+  return linkifySafeHtml(formatted);
 }
 
 // ==================== ENCRYPTED MEDIA ASSET LOADER (AES-256-GCM BLOB CACHE) ====================
@@ -719,7 +738,7 @@ function splitBioSentences(text) {
 }
 
 function formatBioLeadIn(text) {
-  const escaped = escapeHtml(text);
+  const escaped = linkifySafeHtml(escapeHtml(text));
   if (/^Ймовірно,\s*не підтверджено[^:]{0,28}:/.test(escaped)) {
     return escaped.replace(/^(Ймовірно,\s*не підтверджено[^:]{0,28}:)(\s+)/, '<strong class="font-semibold text-amber-800">$1</strong>$2');
   }
@@ -989,7 +1008,10 @@ function selectPerson(personId, options = { center: true, openSheet: true }) {
         const openEx = () => openLightbox(ex.img, ex.title, person.generation, ex.desc || person.facts);
         card.querySelector("button")?.addEventListener("click", (e) => { e.stopPropagation(); openEx(); });
         card.querySelector("img")?.addEventListener("click", (e) => { e.stopPropagation(); openEx(); });
-        card.addEventListener("click", openEx);
+        card.addEventListener("click", (e) => {
+          if (e.target.closest("a")) return;
+          openEx();
+        });
         extraBox.appendChild(card);
       });
       hydrateEncryptedImages(extraBox);
