@@ -636,6 +636,144 @@ function getConnectedRelatives(personId) {
   return relatives;
 }
 
+// ==================== FORMATTED BIOGRAPHY RENDERER ====================
+const BIO_NON_BREAK_ABBR = new Set([
+  "м", "с", "вул", "бул", "пров", "просп", "пл", "ім", "свящ", "прот", "ряд",
+  "кн", "кв", "буд", "арк", "зв", "об", "ф", "оп", "спр", "ч", "п", "див",
+  "бл", "др", "проф", "доц", "ст", "н", "т", "тов", "держ", "губ", "пов", "вол",
+  "обл", "р-ну", "р-н", "латв", "рос", "укр", "пол", "нім", "англ", "іт", "св"
+]);
+
+function splitBioSentences(text) {
+  const sentences = [];
+  let buf = "";
+  let parenDepth = 0;
+  let quoteDepth = 0;
+
+  for (let i = 0; i < text.length; i++) {
+    const ch = text[i];
+    buf += ch;
+
+    if (ch === "(") parenDepth++;
+    else if (ch === ")" && parenDepth > 0) parenDepth--;
+    else if (ch === "«") quoteDepth++;
+    else if (ch === "»" && quoteDepth > 0) quoteDepth--;
+
+    if ((ch === "." || ch === "!" || ch === "?") && parenDepth === 0 && quoteDepth === 0) {
+      const next1 = text[i + 1];
+      const next2 = text[i + 2];
+      if (next1 === " " && next2 && /[А-ЯІЇЄҐA-Z0-9«]/.test(next2)) {
+        if (ch === ".") {
+          const wordMatch = buf.match(/([А-ЯІЇЄҐа-яіїєґA-Za-z-]+)\.$/);
+          const prevWord = wordMatch ? wordMatch[1] : "";
+          const prevLower = prevWord.toLowerCase();
+          if (prevWord.length === 1 && /[А-ЯІЇЄҐA-Z]/.test(prevWord)) continue;
+          const rest = text.slice(i + 2);
+          if (prevLower === "р" || prevLower === "рр") {
+            const beforeR = buf.slice(0, buf.length - prevWord.length - 1).trim();
+            if (!/\d$/.test(beforeR)) continue;
+            const nextWordMatch = rest.match(/^([А-ЯІЇЄҐа-яіїєґA-Za-z-]+)/);
+            const nextWord = nextWordMatch ? nextWordMatch[1] : "";
+            if (/(ської|ського|ських|ська|ське|УРСР|СРСР|РВК)$/.test(nextWord)) continue;
+          }
+          if (BIO_NON_BREAK_ABBR.has(prevLower)) {
+            const isGeoEnd = ["обл", "губ", "пов", "вол", "р-ну", "р-н"].includes(prevLower);
+            if (!isGeoEnd) continue;
+            if (!/^(У |В |З |На |За |До |Після |Ймовірно|Серед |Діти|Батьки|Дружина|Чоловік|Примітка|Джерел|Трудовий|Починала|Учасник|Нагородж|Відзнач|Переїха|Незалежн|Працюва)/.test(rest)) {
+              continue;
+            }
+          }
+        }
+        sentences.push(buf.trim());
+        buf = "";
+        i++;
+      }
+    }
+  }
+  if (buf.trim()) sentences.push(buf.trim());
+  return sentences;
+}
+
+function formatBioLeadIn(text) {
+  const escaped = escapeHtml(text);
+  return escaped.replace(/^([А-ЯІЇЄҐA-Z][^:.!?]{1,48}:)(\s+)/, '<strong class="font-semibold text-slate-900">$1</strong>$2');
+}
+
+function renderFormattedBiography(container, rawFacts) {
+  if (!container) return;
+  container.innerHTML = "";
+  const text = String(rawFacts || "").trim();
+  if (!text) return;
+
+  const rawBlocks = text.split(/\n\s*\n+/).map(b => b.trim()).filter(Boolean);
+  const blocks = [];
+
+  const pivotRe = /^(Діти\b|Батьки\b|Дружина\b|Чоловік\b|Сестра\b|Брат\b|Серед дітей\b|Ймовірно, старшим|За фахом\b|Трудовий шлях\b|Починала трудовий шлях\b|Учасник\b|Нагороджен|Відзначен|До війни\b|У липні 1941\b|В евакуації\b|Після війни\b|Після визволення\b|Переїхав|Незалежне підтвердження\b|На архівному знімку\b|У 1990-х\b|Указом\b|11 \(24\)|Окремо\b|За спогадами\b|За родинним переказом\b|На звороті\b|В оригіналі\b|Передшлюбна\b|Статус\b)/;
+  const sourceRe = /^(Джерело|Джерела|Архівне джерело|Першоджерело)\s*[:—–-]/i;
+  const noteRe = /^(Примітка|Важлива примітка|Примітка для архівних пошуків|Увага)\s*[:—–-]/i;
+
+  rawBlocks.forEach(rawBlock => {
+    const sentences = splitBioSentences(rawBlock);
+    let current = [];
+    let currentLen = 0;
+
+    const flushCurrent = () => {
+      if (current.length > 0) {
+        blocks.push({ type: "body", text: current.join(" ") });
+        current = [];
+        currentLen = 0;
+      }
+    };
+
+    sentences.forEach(s => {
+      if (sourceRe.test(s)) {
+        flushCurrent();
+        blocks.push({ type: "source", text: s });
+        return;
+      }
+      if (noteRe.test(s)) {
+        flushCurrent();
+        blocks.push({ type: "note", text: s });
+        return;
+      }
+
+      const isPivot = pivotRe.test(s);
+      const shouldBreak = current.length > 0 && (
+        (isPivot && currentLen >= 130) ||
+        (current.length >= 2 && currentLen >= 270) ||
+        current.length >= 3
+      );
+
+      if (shouldBreak) {
+        flushCurrent();
+      }
+      current.push(s);
+      currentLen += s.length;
+    });
+
+    flushCurrent();
+  });
+
+  blocks.forEach(block => {
+    if (block.type === "source") {
+      const box = document.createElement("div");
+      box.className = "bg-slate-50 border-l-2 border-slate-300 rounded-r-xl px-3 py-2 text-[12px] text-slate-600 leading-relaxed";
+      box.innerHTML = formatBioLeadIn(block.text);
+      container.appendChild(box);
+    } else if (block.type === "note") {
+      const box = document.createElement("div");
+      box.className = "bg-amber-50/70 border-l-2 border-amber-400 rounded-r-xl px-3 py-2 text-[12.5px] text-slate-700 leading-relaxed";
+      box.innerHTML = formatBioLeadIn(block.text);
+      container.appendChild(box);
+    } else {
+      const p = document.createElement("p");
+      p.className = "leading-relaxed";
+      p.innerHTML = formatBioLeadIn(block.text);
+      container.appendChild(p);
+    }
+  });
+}
+
 function selectPerson(personId, options = { center: true, openSheet: true }) {
   const person = PEOPLE_DATA[personId];
   if (!person) return;
@@ -669,7 +807,7 @@ function selectPerson(personId, options = { center: true, openSheet: true }) {
 
   document.getElementById("sheetPlaceBadge").textContent = person.place || "";
   document.getElementById("sheetName").textContent = person.name;
-  document.getElementById("sheetFacts").textContent = person.facts;
+  renderFormattedBiography(document.getElementById("sheetFacts"), person.facts);
 
   const photoEl = document.getElementById("sheetPhoto");
   const secondPhotoEl = document.getElementById("sheetSecondPhoto");
@@ -958,6 +1096,23 @@ function renderTimeline(eraFilter = "all") {
 }
 
 // ==================== INTERACTIVE LEAFLET MAP ====================
+function getMapPopupOptions() {
+  const mapEl = document.getElementById("familyLeafletMap");
+  const viewportFallback = Math.max(240, (window.innerWidth || 320) - 40);
+  const mapW = (mapEl && mapEl.clientWidth > 0) ? mapEl.clientWidth : viewportFallback;
+  // Account for .leaflet-popup-content horizontal margins (44px) + breathing room inside narrow 320px screens
+  const maxW = Math.max(155, Math.min(256, Math.floor(mapW - 76)));
+  const minW = Math.min(145, maxW);
+  return {
+    maxWidth: maxW,
+    minWidth: minW,
+    autoPan: true,
+    autoPanPaddingTopLeft: typeof L !== "undefined" ? L.point(10, 48) : [10, 48],
+    autoPanPaddingBottomRight: typeof L !== "undefined" ? L.point(10, 14) : [10, 14],
+    keepInView: false
+  };
+}
+
 function ensureLeafletMapCreated() {
   if (leafletMap || typeof L === "undefined") return;
   const mapContainer = document.getElementById("familyLeafletMap");
@@ -972,6 +1127,36 @@ function ensureLeafletMapCreated() {
     maxZoom: 19,
     attribution: "&copy; OpenStreetMap contributors"
   }).addTo(leafletMap);
+
+  leafletMap.on("popupopen", (e) => {
+    const popup = e.popup;
+    if (!popup) return;
+    const opts = getMapPopupOptions();
+    if (popup.options.maxWidth !== opts.maxWidth || popup.options.minWidth !== opts.minWidth) {
+      popup.options.maxWidth = opts.maxWidth;
+      popup.options.minWidth = opts.minWidth;
+      popup.update();
+    }
+    const popupEl = popup.getElement();
+    if (popupEl) {
+      const scrollBox = popupEl.querySelector(".family-map-popup");
+      if (scrollBox) {
+        L.DomEvent.disableScrollPropagation(scrollBox);
+      }
+    }
+  });
+
+  let mapResizeTimer = null;
+  window.addEventListener("resize", () => {
+    if (!leafletMap) return;
+    clearTimeout(mapResizeTimer);
+    mapResizeTimer = setTimeout(() => {
+      const mapView = document.getElementById("view-map");
+      if (mapView && !mapView.classList.contains("hidden")) {
+        leafletMap.invalidateSize();
+      }
+    }, 150);
+  });
 }
 
 function initOrUpdateMap(branchFilter = "all", options = { focusRegion: "europe" }) {
@@ -1003,7 +1188,7 @@ function initOrUpdateMap(branchFilter = "all", options = { focusRegion: "europe"
         opacity: 0.82,
         dashArray: "8, 6"
       }).addTo(leafletMap);
-      poly.bindPopup(`<strong>${escapeHtml(route.label)}</strong>`);
+      poly.bindPopup(`<div class="family-map-popup"><strong style="font-size:12px;color:#0f172a;">${escapeHtml(route.label)}</strong></div>`, getMapPopupOptions());
       leafletRouteLines.push(poly);
     });
   }
@@ -1032,13 +1217,13 @@ function initOrUpdateMap(branchFilter = "all", options = { focusRegion: "europe"
       }).addTo(leafletMap);
 
       const popupHtml = `
-        <div style="min-width:210px;max-width:260px;font-family:Inter,sans-serif;">
-          <div style="font-size:10px;font-weight:700;text-transform:uppercase;color:${escapeHtml(loc.color)};">${escapeHtml(loc.badge)} • ${escapeHtml(loc.period)}</div>
-          <div style="font-size:13px;font-weight:700;color:#0f172a;margin-top:2px;">${escapeHtml(loc.title)}</div>
-          <p style="font-size:11.5px;color:#475569;margin-top:5px;line-height:1.45;">${sanitizeHtml(loc.desc)}</p>
+        <div class="family-map-popup">
+          <div style="font-size:10px;font-weight:700;text-transform:uppercase;color:${escapeHtml(loc.color)};line-height:1.3;">${escapeHtml(loc.badge)} • ${escapeHtml(loc.period)}</div>
+          <div style="font-size:12.5px;font-weight:700;color:#0f172a;margin-top:3px;line-height:1.3;">${escapeHtml(loc.title)}</div>
+          <p style="font-size:11.5px;color:#475569;margin:5px 0 0;line-height:1.45;">${sanitizeHtml(loc.desc)}</p>
         </div>
       `;
-      marker.bindPopup(popupHtml);
+      marker.bindPopup(popupHtml, getMapPopupOptions());
       leafletMarkers[loc.id] = marker;
     }
 
