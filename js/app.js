@@ -982,7 +982,11 @@ function initOrUpdateMap(branchFilter = "all", options = { focusRegion: "europe"
 
   ensureLeafletMapCreated();
 
-  const filtered = MAP_LOCATIONS.filter(loc => branchFilter === "all" || loc.branch === branchFilter);
+  const filtered = MAP_LOCATIONS.filter(loc => {
+    if (branchFilter === "all") return true;
+    if (branchFilter === "kyiv") return Boolean(loc.isKyiv);
+    return loc.branch === branchFilter;
+  });
 
   if (leafletMap && typeof L !== "undefined") {
     Object.values(leafletMarkers).forEach(m => leafletMap.removeLayer(m));
@@ -991,7 +995,7 @@ function initOrUpdateMap(branchFilter = "all", options = { focusRegion: "europe"
     leafletRouteLines = [];
   }
 
-  if (leafletMap && typeof L !== "undefined" && showMigrationRoutes) {
+  if (leafletMap && typeof L !== "undefined" && showMigrationRoutes && branchFilter !== "kyiv") {
     MIGRATION_ROUTES.filter(r => branchFilter === "all" || r.branch === branchFilter).forEach(route => {
       const poly = L.polyline(route.points, {
         color: route.color,
@@ -1005,10 +1009,14 @@ function initOrUpdateMap(branchFilter = "all", options = { focusRegion: "europe"
   }
 
   const boundsEurope = [];
+  const boundsKyiv = [];
   const boundsAll = [];
 
   filtered.forEach(loc => {
     boundsAll.push(loc.coords);
+    if (loc.isKyiv) {
+      boundsKyiv.push(loc.coords);
+    }
     if (!loc.isAustralia && !loc.isDistantEast) {
       boundsEurope.push(loc.coords);
     }
@@ -1076,11 +1084,14 @@ function initOrUpdateMap(branchFilter = "all", options = { focusRegion: "europe"
   if (leafletMap) {
     setTimeout(() => {
       leafletMap.invalidateSize();
-      const targetBounds = (options.focusRegion === "europe" && boundsEurope.length > 0) ? boundsEurope : boundsAll;
+      const isKyivFocus = options.focusRegion === "kyiv" || branchFilter === "kyiv";
+      const targetBounds = isKyivFocus && boundsKyiv.length > 0
+        ? boundsKyiv
+        : ((options.focusRegion === "europe" && boundsEurope.length > 0) ? boundsEurope : boundsAll);
       if (targetBounds.length === 1) {
-        leafletMap.setView(targetBounds[0], 8);
+        leafletMap.setView(targetBounds[0], isKyivFocus ? 14 : 8);
       } else if (targetBounds.length > 1) {
-        leafletMap.fitBounds(targetBounds, { padding: [32, 32], maxZoom: 8 });
+        leafletMap.fitBounds(targetBounds, { padding: [36, 36], maxZoom: isKyivFocus ? 13 : 8 });
       }
     }, 100);
   }
@@ -1095,7 +1106,7 @@ function focusMapOnLocation(locId) {
 
   setTimeout(() => {
     leafletMap.invalidateSize();
-    const zoomLvl = loc.isAustralia ? 6 : (locId === "loc_kyiv_barbusse" ? 15 : 8);
+    const zoomLvl = loc.isAustralia ? 6 : (loc.isKyiv ? 15 : 8);
     leafletMap.flyTo(loc.coords, zoomLvl, { duration: 0.85 });
     const marker = leafletMarkers[locId];
     if (marker) {
@@ -1739,22 +1750,36 @@ window.addEventListener("DOMContentLoaded", async () => {
   });
 
   // Map Filter Buttons
+  const setMapBranchPillActive = (br) => {
+    document.querySelectorAll("[data-map-branch]").forEach(b => {
+      if (b.getAttribute("data-map-branch") === br) {
+        b.className = "map-branch-btn px-3 py-1.5 rounded-xl text-xs font-semibold bg-slate-900 text-white whitespace-nowrap transition";
+      } else {
+        b.className = "map-branch-btn px-3 py-1.5 rounded-xl text-xs font-medium bg-slate-100 text-slate-700 hover:bg-slate-200 whitespace-nowrap transition";
+      }
+    });
+  };
+
   document.querySelectorAll("[data-map-branch]").forEach(btn => {
     btn.addEventListener("click", () => {
       const br = btn.getAttribute("data-map-branch");
-      document.querySelectorAll("[data-map-branch]").forEach(b => {
-        if (b.getAttribute("data-map-branch") === br) {
-          b.className = "map-branch-btn px-3 py-1.5 rounded-xl text-xs font-semibold bg-slate-900 text-white whitespace-nowrap transition";
-        } else {
-          b.className = "map-branch-btn px-3 py-1.5 rounded-xl text-xs font-medium bg-slate-100 text-slate-700 hover:bg-slate-200 whitespace-nowrap transition";
-        }
-      });
-      initOrUpdateMap(br, { focusRegion: "europe" });
+      setMapBranchPillActive(br);
+      initOrUpdateMap(br, { focusRegion: br === "kyiv" ? "kyiv" : "europe" });
     });
   });
 
+  document.getElementById("mapFocusKyivBtn")?.addEventListener("click", () => {
+    setMapBranchPillActive("kyiv");
+    initOrUpdateMap("kyiv", { focusRegion: "kyiv" });
+  });
+
   document.getElementById("mapFocusEuropeBtn")?.addEventListener("click", () => {
-    initOrUpdateMap(currentMapBranch, { focusRegion: "europe" });
+    if (currentMapBranch === "kyiv") {
+      setMapBranchPillActive("all");
+      initOrUpdateMap("all", { focusRegion: "europe" });
+    } else {
+      initOrUpdateMap(currentMapBranch, { focusRegion: "europe" });
+    }
   });
 
   document.getElementById("mapFocusSemeyBtn")?.addEventListener("click", () => {

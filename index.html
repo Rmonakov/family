@@ -379,12 +379,13 @@
       <div class="bg-white rounded-3xl p-4 sm:p-6 shadow-sm border border-slate-200/80">
         <div class="flex flex-col lg:flex-row lg:items-center lg:justify-between gap-3 border-b border-slate-100 pb-4">
           <div>
-            <span class="text-xs font-bold uppercase tracking-wider text-sky-800 bg-sky-50 border border-sky-200/60 px-2.5 py-1 rounded-lg">Географія роду (20 історичних точок)</span>
+            <span class="text-xs font-bold uppercase tracking-wider text-sky-800 bg-sky-50 border border-sky-200/60 px-2.5 py-1 rounded-lg">Географія роду (30 історичних точок • 11 адрес у Києві)</span>
             <h2 id="mapMainTitle" class="text-lg sm:text-xl font-bold font-serif-editorial text-slate-900 mt-1.5">
               Інтерактивна карта переселень роду
             </h2>
           </div>
           <div class="flex items-center gap-1.5 overflow-x-auto no-scrollbar py-1">
+            <button id="mapFocusKyivBtn" type="button" class="px-3 py-1.5 rounded-xl text-xs font-semibold bg-slate-900 text-white shadow-sm hover:bg-slate-700 whitespace-nowrap transition">🇺🇦 Київ (11 адрес)</button>
             <button id="mapFocusEuropeBtn" type="button" class="px-3 py-1.5 rounded-xl text-xs font-semibold bg-sky-600 text-white shadow-sm hover:bg-sky-500 whitespace-nowrap transition">🇪🇺 Європа (основні землі)</button>
             <button id="mapFocusSemeyBtn" type="button" class="px-3 py-1.5 rounded-xl text-xs font-semibold bg-emerald-600 text-white shadow-sm hover:bg-emerald-500 whitespace-nowrap transition">Східний маршрут</button>
             <button id="mapFocusSydneyBtn" type="button" class="px-3 py-1.5 rounded-xl text-xs font-semibold bg-rose-600 text-white shadow-sm hover:bg-rose-500 whitespace-nowrap transition">Океанія</button>
@@ -394,10 +395,11 @@
 
         <!-- Branch Filter Row -->
         <div class="flex items-center gap-1.5 overflow-x-auto no-scrollbar pt-3 pb-1">
-          <button data-map-branch="all" class="map-branch-btn px-3 py-1.5 rounded-xl text-xs font-semibold bg-slate-900 text-white whitespace-nowrap transition">Усі лінії (21)</button>
-          <button id="mapBranchBtnGerlach" data-map-branch="gerlach" class="map-branch-btn px-3 py-1.5 rounded-xl text-xs font-medium bg-slate-100 text-slate-700 hover:bg-slate-200 whitespace-nowrap transition">Гілка I (9)</button>
-          <button id="mapBranchBtnRudenko" data-map-branch="rudenko" class="map-branch-btn px-3 py-1.5 rounded-xl text-xs font-medium bg-slate-100 text-slate-700 hover:bg-slate-200 whitespace-nowrap transition">Гілка II (4)</button>
-          <button id="mapBranchBtnMonakov" data-map-branch="monakov" class="map-branch-btn px-3 py-1.5 rounded-xl text-xs font-medium bg-slate-100 text-slate-700 hover:bg-slate-200 whitespace-nowrap transition">Гілка III (7)</button>
+          <button data-map-branch="all" class="map-branch-btn px-3 py-1.5 rounded-xl text-xs font-semibold bg-slate-900 text-white whitespace-nowrap transition">Усі лінії (30)</button>
+          <button data-map-branch="kyiv" class="map-branch-btn px-3 py-1.5 rounded-xl text-xs font-medium bg-slate-100 text-slate-700 hover:bg-slate-200 whitespace-nowrap transition">🇺🇦 Київ детально (11)</button>
+          <button id="mapBranchBtnGerlach" data-map-branch="gerlach" class="map-branch-btn px-3 py-1.5 rounded-xl text-xs font-medium bg-slate-100 text-slate-700 hover:bg-slate-200 whitespace-nowrap transition">Гілка I (10)</button>
+          <button id="mapBranchBtnRudenko" data-map-branch="rudenko" class="map-branch-btn px-3 py-1.5 rounded-xl text-xs font-medium bg-slate-100 text-slate-700 hover:bg-slate-200 whitespace-nowrap transition">Гілка II (8)</button>
+          <button id="mapBranchBtnMonakov" data-map-branch="monakov" class="map-branch-btn px-3 py-1.5 rounded-xl text-xs font-medium bg-slate-100 text-slate-700 hover:bg-slate-200 whitespace-nowrap transition">Гілка III (12)</button>
         </div>
 
         <div class="grid grid-cols-1 lg:grid-cols-12 gap-5 mt-3 items-start">
@@ -521,7 +523,7 @@
     <div id="lightboxCaption" class="text-left text-xs text-slate-200 max-w-5xl w-full mx-auto bg-slate-900/95 px-3.5 py-2.5 sm:px-4 sm:py-3 rounded-2xl border border-slate-800 z-10 leading-relaxed max-h-[34dvh] overflow-y-auto space-y-2"></div>
   </div>
 
-  <script src="js/data.enc.js?v=8261a75b3e9b"></script>
+  <script src="js/data.enc.js?v=19e7915146d2"></script>
   <script src="js/app.js?v=28"></script>
 </body>
 </html>
