@@ -762,6 +762,10 @@ function renderFormattedBiography(container, rawFacts) {
   const noteRe = /^(Примітка|Важлива примітка|Примітка для архівних пошуків|Увага)\s*[:—–-]/i;
 
   rawBlocks.forEach(rawBlock => {
+    if (/^Документи й подробиці:?$/i.test(rawBlock)) {
+      blocks.push({ type: "heading", text: "Документи й подробиці" });
+      return;
+    }
     const sentences = splitBioSentences(rawBlock);
     let current = [];
     let currentLen = 0;
@@ -804,7 +808,12 @@ function renderFormattedBiography(container, rawFacts) {
   });
 
   blocks.forEach(block => {
-    if (block.type === "source") {
+    if (block.type === "heading") {
+      const h = document.createElement("div");
+      h.className = "pt-2.5 mt-1 border-t border-slate-200/80 text-[11px] font-bold uppercase tracking-wider text-slate-400";
+      h.textContent = block.text;
+      container.appendChild(h);
+    } else if (block.type === "source") {
       const box = document.createElement("div");
       box.className = "bg-slate-50 border-l-2 border-slate-300 rounded-r-xl px-3 py-2 text-[12px] text-slate-600 leading-relaxed";
       box.innerHTML = formatBioLeadIn(block.text);
@@ -1428,7 +1437,11 @@ function renderArchiveGallery(categoryFilter = "all") {
   if (!grid) return;
   grid.innerHTML = "";
 
-  const items = ARCHIVE_GALLERY_ITEMS.filter(item => categoryFilter === "all" || item.category === categoryFilter);
+  const items = ARCHIVE_GALLERY_ITEMS.filter(item => {
+    if (categoryFilter === "all") return true;
+    if (categoryFilter === "metrics") return item.category === "metrics" || Boolean(item.isMetric);
+    return item.category === categoryFilter;
+  });
   items.forEach(item => {
     const card = document.createElement("div");
     card.className = "group bg-slate-50/80 hover:bg-white rounded-2xl border border-slate-200/90 hover:border-amber-400 overflow-hidden shadow-sm hover:shadow-md transition cursor-pointer flex flex-col justify-between";

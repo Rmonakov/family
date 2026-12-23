@@ -11,7 +11,7 @@
   <link rel="preconnect" href="https://fonts.googleapis.com" />
   <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
   <link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700&family=Playfair+Display:ital,wght@0,600;0,700;1,600&display=swap" rel="stylesheet" />
-  <link rel="stylesheet" href="vendor/tailwind.min.css?v=29" />
+  <link rel="stylesheet" href="vendor/tailwind.min.css?v=30" />
   <link rel="stylesheet" href="vendor/leaflet.css?v=27" />
   <script src="vendor/leaflet.js?v=27"></script>
   <script src="vendor/d3.min.js?v=27"></script>
@@ -228,7 +228,7 @@
         </button>
         <button data-nav-tab="archive" class="nav-tab-btn px-3 py-1.5 rounded-lg text-xs font-medium text-slate-600 hover:text-slate-900 transition flex items-center gap-1.5">
           <i data-lucide="images" class="w-3.5 h-3.5"></i>
-          <span>Документи (51)</span>
+          <span>Документи (77)</span>
         </button>
         <button data-nav-tab="mystery" class="nav-tab-btn px-3 py-1.5 rounded-lg text-xs font-medium text-slate-600 hover:text-slate-900 transition flex items-center gap-1.5">
           <i data-lucide="book-open" class="w-3.5 h-3.5 text-amber-600"></i>
@@ -491,9 +491,10 @@
             </p>
           </div>
           <div class="flex items-center gap-1.5 overflow-x-auto no-scrollbar py-1">
-            <button data-gal-filter="all" class="gal-filter-btn px-3.5 py-1.5 rounded-xl text-xs font-semibold bg-slate-900 text-white whitespace-nowrap transition">Усі (51)</button>
+            <button data-gal-filter="all" class="gal-filter-btn px-3.5 py-1.5 rounded-xl text-xs font-semibold bg-slate-900 text-white whitespace-nowrap transition">Усі (77)</button>
+            <button id="galBtnMetrics" data-gal-filter="metrics" class="gal-filter-btn px-3.5 py-1.5 rounded-xl text-xs font-medium bg-slate-100 text-slate-700 hover:bg-slate-200 whitespace-nowrap transition">📜 Метричні книги (31)</button>
             <button id="galBtnDvinsk" data-gal-filter="dvinsk" class="gal-filter-btn px-3.5 py-1.5 rounded-xl text-xs font-medium bg-slate-100 text-slate-700 hover:bg-slate-200 whitespace-nowrap transition">Колекція I (25)</button>
-            <button id="galBtnRigaSydney" data-gal-filter="riga_sydney" class="gal-filter-btn px-3.5 py-1.5 rounded-xl text-xs font-medium bg-slate-100 text-slate-700 hover:bg-slate-200 whitespace-nowrap transition">Колекція II (3)</button>
+            <button id="galBtnRigaSydney" data-gal-filter="riga_sydney" class="gal-filter-btn px-3.5 py-1.5 rounded-xl text-xs font-medium bg-slate-100 text-slate-700 hover:bg-slate-200 whitespace-nowrap transition">Колекція II (10)</button>
             <button id="galBtnRudenkoMonakov" data-gal-filter="rudenko_monakov" class="gal-filter-btn px-3.5 py-1.5 rounded-xl text-xs font-medium bg-slate-100 text-slate-700 hover:bg-slate-200 whitespace-nowrap transition">Колекція III (23)</button>
           </div>
         </div>
@@ -587,7 +588,7 @@
     <div id="lightboxCaption" class="text-left text-xs text-slate-200 max-w-5xl w-full mx-auto bg-slate-900/95 px-3.5 py-2.5 sm:px-4 sm:py-3 rounded-2xl border border-slate-800 z-10 leading-relaxed max-h-[34dvh] overflow-y-auto space-y-2"></div>
   </div>
 
-  <script src="js/data.enc.js?v=dfb6c8fa64db"></script>
-  <script src="js/app.js?v=31"></script>
+  <script src="js/data.enc.js?v=9a1926e8d741"></script>
+  <script src="js/app.js?v=32"></script>
 </body>
 </html>
