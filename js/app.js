@@ -766,6 +766,10 @@ function renderFormattedBiography(container, rawFacts) {
       blocks.push({ type: "heading", text: "Документи й подробиці" });
       return;
     }
+    if (/^Можливо\s*[:,]/i.test(rawBlock)) {
+      blocks.push({ type: "hypothesis", text: rawBlock });
+      return;
+    }
     const sentences = splitBioSentences(rawBlock);
     let current = [];
     let currentLen = 0;
@@ -817,6 +821,11 @@ function renderFormattedBiography(container, rawFacts) {
       const box = document.createElement("div");
       box.className = "bg-slate-50 border-l-2 border-slate-300 rounded-r-xl px-3 py-2 text-[12px] text-slate-600 leading-relaxed";
       box.innerHTML = formatBioLeadIn(block.text);
+      container.appendChild(box);
+    } else if (block.type === "hypothesis") {
+      const box = document.createElement("div");
+      box.className = "bg-amber-50/90 border border-amber-300/80 border-l-4 border-l-amber-500 rounded-xl px-3.5 py-2.5 text-[13px] text-amber-950 leading-relaxed";
+      box.innerHTML = `<span class="inline-block text-[10px] font-bold uppercase tracking-wider px-1.5 py-0.5 rounded bg-amber-100 text-amber-800 border border-amber-300/80 mr-1.5 align-middle">~ ймовірно</span>${formatBioLeadIn(block.text)}`;
       container.appendChild(box);
     } else if (block.type === "note") {
       const box = document.createElement("div");

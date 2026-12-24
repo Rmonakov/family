@@ -11,7 +11,7 @@
   <link rel="preconnect" href="https://fonts.googleapis.com" />
   <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
   <link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700&family=Playfair+Display:ital,wght@0,600;0,700;1,600&display=swap" rel="stylesheet" />
-  <link rel="stylesheet" href="vendor/tailwind.min.css?v=30" />
+  <link rel="stylesheet" href="vendor/tailwind.min.css?v=33" />
   <link rel="stylesheet" href="vendor/leaflet.css?v=27" />
   <script src="vendor/leaflet.js?v=27"></script>
   <script src="vendor/d3.min.js?v=27"></script>
@@ -228,7 +228,7 @@
         </button>
         <button data-nav-tab="archive" class="nav-tab-btn px-3 py-1.5 rounded-lg text-xs font-medium text-slate-600 hover:text-slate-900 transition flex items-center gap-1.5">
           <i data-lucide="images" class="w-3.5 h-3.5"></i>
-          <span>Документи (89)</span>
+          <span>Документи (98)</span>
         </button>
         <button data-nav-tab="mystery" class="nav-tab-btn px-3 py-1.5 rounded-lg text-xs font-medium text-slate-600 hover:text-slate-900 transition flex items-center gap-1.5">
           <i data-lucide="book-open" class="w-3.5 h-3.5 text-amber-600"></i>
@@ -285,9 +285,9 @@
       <!-- Interactive D3 Zoom & Pan Viewport -->
       <div id="treeViewport" class="flex-1 w-full h-full canvas-grid-bg relative overflow-hidden cursor-grab active:cursor-grabbing touch-none select-none">
         <!-- Transformed Layer (driven by d3.zoom) -->
-        <div id="treeZoomLayer" class="absolute top-0 left-0 origin-top-left will-change-transform" style="width: 4120px; height: 1260px;">
+        <div id="treeZoomLayer" class="absolute top-0 left-0 origin-top-left will-change-transform" style="width: 4120px; height: 1420px;">
           <!-- SVG Layer for Generation Bands, Bezier Connections & Marriage Badges -->
-          <svg id="treeSvgLayer" width="4120" height="1260" class="absolute inset-0 pointer-events-none overflow-visible"></svg>
+          <svg id="treeSvgLayer" width="4120" height="1420" class="absolute inset-0 pointer-events-none overflow-visible"></svg>
           <!-- HTML Layer for Crisp Editorial Node Cards -->
           <div id="treeNodesLayer" class="absolute inset-0 pointer-events-none"></div>
         </div>
@@ -425,7 +425,7 @@
 
         <!-- Era Filter Pills -->
         <div class="flex items-center gap-1.5 overflow-x-auto no-scrollbar pt-4 pb-2">
-          <button data-era-filter="all" class="era-pill px-3 py-1.5 rounded-xl text-xs font-semibold bg-slate-900 text-white whitespace-nowrap transition">Усі епохи (38)</button>
+          <button data-era-filter="all" class="era-pill px-3 py-1.5 rounded-xl text-xs font-semibold bg-slate-900 text-white whitespace-nowrap transition">Усі епохи (41)</button>
           <button data-era-filter="roots" class="era-pill px-3 py-1.5 rounded-xl text-xs font-medium bg-slate-100 text-slate-700 hover:bg-slate-200 whitespace-nowrap transition">Коріння (XIX ст.)</button>
           <button id="eraBtnEmpire" data-era-filter="empire" class="era-pill px-3 py-1.5 rounded-xl text-xs font-medium bg-slate-100 text-slate-700 hover:bg-slate-200 whitespace-nowrap transition">Початок XX ст.</button>
           <button data-era-filter="interwar" class="era-pill px-3 py-1.5 rounded-xl text-xs font-medium bg-slate-100 text-slate-700 hover:bg-slate-200 whitespace-nowrap transition">Міжвоєнні роки (1920–1935)</button>
@@ -491,11 +491,11 @@
             </p>
           </div>
           <div class="flex items-center gap-1.5 overflow-x-auto no-scrollbar py-1">
-            <button data-gal-filter="all" class="gal-filter-btn px-3.5 py-1.5 rounded-xl text-xs font-semibold bg-slate-900 text-white whitespace-nowrap transition">Усі (89)</button>
-            <button id="galBtnMetrics" data-gal-filter="metrics" class="gal-filter-btn px-3.5 py-1.5 rounded-xl text-xs font-medium bg-slate-100 text-slate-700 hover:bg-slate-200 whitespace-nowrap transition">📜 Метричні книги (31)</button>
+            <button data-gal-filter="all" class="gal-filter-btn px-3.5 py-1.5 rounded-xl text-xs font-semibold bg-slate-900 text-white whitespace-nowrap transition">Усі (98)</button>
+            <button id="galBtnMetrics" data-gal-filter="metrics" class="gal-filter-btn px-3.5 py-1.5 rounded-xl text-xs font-medium bg-slate-100 text-slate-700 hover:bg-slate-200 whitespace-nowrap transition">📜 Метричні книги (38)</button>
             <button id="galBtnDvinsk" data-gal-filter="dvinsk" class="gal-filter-btn px-3.5 py-1.5 rounded-xl text-xs font-medium bg-slate-100 text-slate-700 hover:bg-slate-200 whitespace-nowrap transition">Колекція I (25)</button>
             <button id="galBtnRigaSydney" data-gal-filter="riga_sydney" class="gal-filter-btn px-3.5 py-1.5 rounded-xl text-xs font-medium bg-slate-100 text-slate-700 hover:bg-slate-200 whitespace-nowrap transition">Колекція II (10)</button>
-            <button id="galBtnRudenkoMonakov" data-gal-filter="rudenko_monakov" class="gal-filter-btn px-3.5 py-1.5 rounded-xl text-xs font-medium bg-slate-100 text-slate-700 hover:bg-slate-200 whitespace-nowrap transition">Колекція III (35)</button>
+            <button id="galBtnRudenkoMonakov" data-gal-filter="rudenko_monakov" class="gal-filter-btn px-3.5 py-1.5 rounded-xl text-xs font-medium bg-slate-100 text-slate-700 hover:bg-slate-200 whitespace-nowrap transition">Колекція III (37)</button>
           </div>
         </div>
 
@@ -588,7 +588,7 @@
     <div id="lightboxCaption" class="text-left text-xs text-slate-200 max-w-5xl w-full mx-auto bg-slate-900/95 px-3.5 py-2.5 sm:px-4 sm:py-3 rounded-2xl border border-slate-800 z-10 leading-relaxed max-h-[34dvh] overflow-y-auto space-y-2"></div>
   </div>
 
-  <script src="js/data.enc.js?v=92c6481f2c92"></script>
-  <script src="js/app.js?v=32"></script>
+  <script src="js/data.enc.js?v=389f082b3af6"></script>
+  <script src="js/app.js?v=33"></script>
 </body>
 </html>
