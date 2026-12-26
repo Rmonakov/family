@@ -4,7 +4,11 @@
 let currentTab = "tree";
 let currentPersonId = null;
 let currentBranchFilter = "all";
-let showCollateralRelatives = false;
+const expandedCollateralCouples = new Set();
+let coupleCollateralMap = new Map();
+let activeLayout = { pos: {}, width: 4185, visibleIds: new Set() };
+let activeCanvasWidth = 4185;
+let treeLayoutAnimFrame = null;
 let currentEraFilter = "all";
 let currentMapBranch = "all";
 let showMigrationRoutes = true;
@@ -149,42 +153,245 @@ function hydrateEncryptedImages(container) {
 }
 
 // ==================== D3.JS + SVG + HTML HYBRID INTERACTIVE TREE ====================
+const LAYOUT_SPOUSE_DX = 285;
+const LAYOUT_SIBLING_DX = 264;
+const LAYOUT_MIN_GAP = 276;
+
 function getGenerationBands() {
   return window.GENERATION_BANDS || [];
 }
 
-function getPersonX(person) {
-  if (!person) return 0;
-  return (showCollateralRelatives && typeof person.xWithCollateral === "number")
-    ? person.xWithCollateral
-    : person.x;
+function getCoupleKey(idA, idB) {
+  return idA < idB ? `${idA}|${idB}` : `${idB}|${idA}`;
 }
 
-function isNodeVisibleOnTree(person) {
+function rebuildCoupleCollateralMap() {
+  const map = new Map();
+  const P = window.PEOPLE_DATA || {};
+  const C = window.TREE_CONNECTIONS || [];
+  const L = window.COUPLE_LINKS || [];
+
+  L.forEach(cl => {
+    const key = getCoupleKey(cl.a, cl.b);
+    const colChildren = Object.values(P).filter(p =>
+      p.isCollateral &&
+      C.some(c => c.from === cl.a && c.to === p.id) &&
+      C.some(c => c.from === cl.b && c.to === p.id)
+    ).sort((u, v) => (u.x || 0) - (v.x || 0));
+
+    if (colChildren.length > 0) {
+      const descendants = [];
+      const collectDesc = (pid) => {
+        C.filter(c => c.from === pid).forEach(c => {
+          const ch = P[c.to];
+          if (ch && ch.isCollateral && !descendants.includes(ch)) {
+            descendants.push(ch);
+            collectDesc(ch.id);
+          }
+        });
+      };
+      colChildren.forEach(ch => collectDesc(ch.id));
+
+      const directChild = Object.values(P).find(p =>
+        !p.isCollateral &&
+        C.some(c => c.from === cl.a && c.to === p.id) &&
+        C.some(c => c.from === cl.b && c.to === p.id)
+      );
+
+      map.set(key, {
+        key,
+        a: cl.a,
+        b: cl.b,
+        directChildId: directChild ? directChild.id : null,
+        children: colChildren,
+        descendants,
+        allCollateralIds: [...colChildren.map(c => c.id), ...descendants.map(d => d.id)],
+        totalCount: colChildren.length + descendants.length
+      });
+    }
+  });
+
+  coupleCollateralMap = map;
+  return map;
+}
+
+function findOwningCoupleKeyForCollateral(personId) {
+  if (!coupleCollateralMap.size) rebuildCoupleCollateralMap();
+  for (const [key, info] of coupleCollateralMap.entries()) {
+    if (info.allCollateralIds.includes(personId)) return key;
+  }
+  return null;
+}
+
+function computeTreeLayoutForSet(expandedSet) {
+  const P = window.PEOPLE_DATA || {};
+  const C = window.TREE_CONNECTIONS || [];
+  const L = window.COUPLE_LINKS || [];
+  if (!Object.keys(P).length) {
+    return { pos: {}, width: 4185, visibleIds: new Set() };
+  }
+  if (!coupleCollateralMap.size) rebuildCoupleCollateralMap();
+
+  const sideMap = {};
+  L.forEach(cl => {
+    const pA = P[cl.a];
+    const pB = P[cl.b];
+    if (!pA || !pB) return;
+    if ((pA.x || 0) <= (pB.x || 0)) {
+      sideMap[pA.id] = -1;
+      sideMap[pB.id] = 1;
+    } else {
+      sideMap[pB.id] = -1;
+      sideMap[pA.id] = 1;
+    }
+  });
+
+  function buildSubtree(pid) {
+    const person = P[pid];
+    const nodes = { [pid]: 0 };
+    const minByGen = { [person.gen]: 0 };
+    const maxByGen = { [person.gen]: 0 };
+
+    const addPoint = (id, gen, x, recordNode = true) => {
+      if (recordNode && id) nodes[id] = x;
+      if (minByGen[gen] === undefined || x < minByGen[gen]) minByGen[gen] = x;
+      if (maxByGen[gen] === undefined || x > maxByGen[gen]) maxByGen[gen] = x;
+    };
+
+    const inc = C.filter(c => c.to === pid && P[c.from] && !P[c.from].isCollateral)
+      .map(c => P[c.from])
+      .sort((a, b) => (a.x || 0) - (b.x || 0));
+
+    if (inc.length === 1) {
+      const sub = buildSubtree(inc[0].id);
+      Object.entries(sub.nodes).forEach(([id, x]) => addPoint(id, P[id].gen, x, true));
+      Object.entries(sub.minByGen).forEach(([g, x]) => addPoint(null, Number(g), x, false));
+      Object.entries(sub.maxByGen).forEach(([g, x]) => addPoint(null, Number(g), x, false));
+    } else if (inc.length === 3) {
+      [-LAYOUT_SPOUSE_DX, 0, LAYOUT_SPOUSE_DX].forEach((dx, idx) => {
+        const sub = buildSubtree(inc[idx].id);
+        Object.entries(sub.nodes).forEach(([id, x]) => addPoint(id, P[id].gen, x + dx, true));
+        Object.entries(sub.minByGen).forEach(([g, x]) => addPoint(null, Number(g), x + dx, false));
+        Object.entries(sub.maxByGen).forEach(([g, x]) => addPoint(null, Number(g), x + dx, false));
+      });
+    } else if (inc.length === 2) {
+      const pL = inc[0];
+      const pR = inc[1];
+      const subL = buildSubtree(pL.id);
+      const subR = buildSubtree(pR.id);
+      let sep = LAYOUT_SPOUSE_DX;
+      Object.keys(subL.maxByGen).forEach(g => {
+        if (subR.minByGen[g] !== undefined) {
+          const req = subL.maxByGen[g] - subR.minByGen[g] + LAYOUT_MIN_GAP;
+          if (req > sep) sep = req;
+        }
+      });
+      const offL = -sep / 2;
+      const offR = sep / 2;
+      Object.entries(subL.nodes).forEach(([id, x]) => addPoint(id, P[id].gen, x + offL, true));
+      Object.entries(subL.minByGen).forEach(([g, x]) => addPoint(null, Number(g), x + offL, false));
+      Object.entries(subL.maxByGen).forEach(([g, x]) => addPoint(null, Number(g), x + offL, false));
+      Object.entries(subR.nodes).forEach(([id, x]) => addPoint(id, P[id].gen, x + offR, true));
+      Object.entries(subR.minByGen).forEach(([g, x]) => addPoint(null, Number(g), x + offR, false));
+      Object.entries(subR.maxByGen).forEach(([g, x]) => addPoint(null, Number(g), x + offR, false));
+
+      const cKey = getCoupleKey(pL.id, pR.id);
+      if (expandedSet.has(cKey) && coupleCollateralMap.has(cKey)) {
+        const info = coupleCollateralMap.get(cKey);
+        const dir = sideMap[pid] || -1;
+        const ordered = dir === -1 ? [...info.children].reverse() : [...info.children];
+        ordered.forEach((sib, idx) => {
+          const sibX = dir * (idx + 1) * LAYOUT_SIBLING_DX;
+          addPoint(sib.id, sib.gen, sibX, true);
+          const placeDesc = (parentColId, parentX, parentGen) => {
+            const kids = C.filter(c => c.from === parentColId && P[c.to]?.isCollateral).map(c => P[c.to]);
+            kids.forEach((k, kIdx) => {
+              const kx = parentX + (kIdx - (kids.length - 1) / 2) * LAYOUT_SIBLING_DX;
+              addPoint(k.id, k.gen, kx, true);
+              for (let g = k.gen + 1; g < parentGen; g++) {
+                addPoint(null, g, kx, false);
+              }
+              placeDesc(k.id, kx, k.gen);
+            });
+          };
+          placeDesc(sib.id, sibX, sib.gen);
+        });
+      }
+    }
+
+    return { nodes, minByGen, maxByGen };
+  }
+
+  const allPeople = Object.values(P);
+  const root = allPeople.find(p => p.branch === "root") || allPeople.slice().sort((a, b) => a.gen - b.gen)[0];
+  const tree = buildSubtree(root.id);
+  const allXs = Object.values(tree.nodes);
+  const minX = Math.min(...allXs);
+  const maxX = Math.max(...allXs);
+  const leftMargin = 200;
+  const shift = leftMargin - minX;
+  const pos = {};
+  Object.entries(tree.nodes).forEach(([id, x]) => {
+    pos[id] = Math.round(x + shift);
+  });
+  const width = Math.max(2600, Math.round(maxX + shift + 200));
+  return { pos, width, visibleIds: new Set(Object.keys(pos)) };
+}
+
+function refreshActiveTreeLayout() {
+  activeLayout = computeTreeLayoutForSet(expandedCollateralCouples);
+  activeCanvasWidth = activeLayout.width;
+  return activeLayout;
+}
+
+function getPersonX(person, xOverrideMap = null) {
+  if (!person) return 0;
+  if (xOverrideMap && typeof xOverrideMap[person.id] === "number") {
+    return xOverrideMap[person.id];
+  }
+  if (typeof activeLayout.pos[person.id] === "number") {
+    return activeLayout.pos[person.id];
+  }
+  return person.x || 0;
+}
+
+function isNodeVisibleOnTree(person, visibleSetOverride = null) {
   if (!person) return false;
-  if (!showCollateralRelatives && person.isCollateral) return false;
-  return true;
+  const setToUse = visibleSetOverride || activeLayout.visibleIds;
+  if (setToUse && setToUse.size > 0) {
+    return setToUse.has(person.id);
+  }
+  return !person.isCollateral;
 }
 
 function updateCollateralToggleUi() {
   const btn = document.getElementById("toggleCollateralBtn");
   const labelAll = document.getElementById("branchLabelAll");
-  const ui = window.PORTAL_UI_TEXTS || {};
+  const peopleList = Object.values(window.PEOPLE_DATA || {});
+  if (!peopleList.length) return;
+  if (!coupleCollateralMap.size) rebuildCoupleCollateralMap();
+
+  const totalCouples = coupleCollateralMap.size;
+  const totalCollateral = peopleList.filter(p => p.isCollateral).length;
+  const visibleCount = peopleList.filter(p => isNodeVisibleOnTree(p)).length;
+  const visibleCollateral = peopleList.filter(p => p.isCollateral && isNodeVisibleOnTree(p)).length;
+  const allExpanded = totalCouples > 0 && expandedCollateralCouples.size >= totalCouples;
+  const someExpanded = expandedCollateralCouples.size > 0 && !allExpanded;
+
   if (labelAll) {
-    const visibleCount = Object.values(window.PEOPLE_DATA || {}).filter(isNodeVisibleOnTree).length;
-    labelAll.textContent = showCollateralRelatives
-      ? (ui.branchAllWithCollateral || `Усі гілки (${visibleCount})`)
-      : (ui.branchAll || `Усі гілки (${visibleCount})`);
+    labelAll.textContent = `Усі гілки (${visibleCount})`;
   }
   if (btn) {
-    const collateralCount = Object.values(window.PEOPLE_DATA || {}).filter(p => p.isCollateral).length;
-    btn.setAttribute("aria-pressed", showCollateralRelatives ? "true" : "false");
-    if (showCollateralRelatives) {
+    btn.setAttribute("aria-pressed", allExpanded ? "true" : "false");
+    if (allExpanded) {
       btn.className = "px-3 py-1.5 rounded-xl text-xs font-semibold bg-amber-500 text-slate-950 border border-amber-500 shadow-sm whitespace-nowrap transition flex items-center gap-1.5";
-      btn.innerHTML = `<span>👥 Показати бічних родичів (${collateralCount}) ✓</span>`;
+      btn.innerHTML = `<span>👥 Сховати бічних родичів (${totalCollateral}) ✓</span>`;
+    } else if (someExpanded) {
+      btn.className = "px-3 py-1.5 rounded-xl text-xs font-semibold bg-amber-100 hover:bg-amber-200/80 text-amber-950 border border-amber-400/90 whitespace-nowrap transition flex items-center gap-1.5";
+      btn.innerHTML = `<span>👥 Усі бічні родичі (${visibleCollateral}/${totalCollateral})</span>`;
     } else {
       btn.className = "px-3 py-1.5 rounded-xl text-xs font-medium text-slate-700 bg-slate-50 hover:bg-slate-100 border border-slate-200/90 whitespace-nowrap transition flex items-center gap-1.5";
-      btn.innerHTML = `<span>👥 Показати бічних родичів (+${collateralCount})</span>`;
+      btn.innerHTML = `<span>👥 Показати бічних родичів (+${totalCollateral})</span>`;
     }
   }
 }
@@ -194,7 +401,8 @@ function updateGenerationLabelsPosition(transform) {
   if (!svgEl || !transform) return;
 
   const { x, k } = transform;
-  const stickyX = Math.min(Math.max(54, (-x + 22) / k), 3680);
+  const maxStickyX = Math.max(480, activeCanvasWidth - 440);
+  const stickyX = Math.min(Math.max(54, (-x + 22) / k), maxStickyX);
 
   svgEl.querySelectorAll(".gen-sticky-label").forEach(el => {
     el.setAttribute("x", String(stickyX));
@@ -215,13 +423,185 @@ function isPersonMatchingFilter(person, filter) {
   return person.branch === filter;
 }
 
-function renderTreeGraph() {
+let liveTreeBindings = { cards: [], curves: [], couples: [] };
+let lastLiveFramePos = null;
+
+function applyLiveTreePositions(xMap, alphaMap = null) {
+  lastLiveFramePos = xMap ? { ...xMap } : null;
+  liveTreeBindings.cards.forEach(item => {
+    const cx = getPersonX(item.person, xMap);
+    item.el.style.left = `${cx - CARD_WIDTH / 2}px`;
+    if (alphaMap && alphaMap[item.person.id] !== undefined) {
+      const a = alphaMap[item.person.id];
+      item.el.style.opacity = String(item.dimmed ? a * 0.22 : a);
+    } else if (!alphaMap) {
+      item.el.style.opacity = "";
+    }
+  });
+
+  liveTreeBindings.curves.forEach(item => {
+    const x1 = item.getX1(xMap);
+    const x2 = item.getX2(xMap);
+    const midY = item.y1 + (item.y2 - item.y1) * 0.5;
+    item.el.setAttribute("d", `M ${x1} ${item.y1} C ${x1} ${midY}, ${x2} ${midY}, ${x2} ${item.y2}`);
+    if (alphaMap && alphaMap[item.targetId] !== undefined) {
+      item.el.setAttribute("stroke-opacity", String(item.baseOpacity * alphaMap[item.targetId]));
+    } else if (!alphaMap) {
+      item.el.setAttribute("stroke-opacity", String(item.baseOpacity));
+    }
+  });
+
+  liveTreeBindings.couples.forEach(item => {
+    const xA = getPersonX(item.pA, xMap);
+    const xB = getPersonX(item.pB, xMap);
+    const midX = (xA + xB) / 2;
+    item.lineA.setAttribute("x1", String(xA));
+    item.lineA.setAttribute("x2", String(midX));
+    item.lineB.setAttribute("x1", String(midX));
+    item.lineB.setAttribute("x2", String(xB));
+    item.badgeGroup.setAttribute("transform", `translate(${midX}, ${item.midY})`);
+  });
+}
+
+function toggleCoupleCollateral(cKey) {
+  const info = coupleCollateralMap.get(cKey);
+  if (!info) return;
+
+  if (treeLayoutAnimFrame) {
+    cancelAnimationFrame(treeLayoutAnimFrame);
+    treeLayoutAnimFrame = null;
+  }
+
+  const pA = PEOPLE_DATA[info.a];
+  const pB = PEOPLE_DATA[info.b];
+  const startPosSnapshot = lastLiveFramePos
+    ? { ...activeLayout.pos, ...lastLiveFramePos }
+    : { ...activeLayout.pos };
+  const startLayout = {
+    pos: startPosSnapshot,
+    width: activeCanvasWidth || activeLayout.width,
+    visibleIds: new Set(activeLayout.visibleIds)
+  };
+  const oldMidX = (pA && pB) ? (getPersonX(pA, startLayout.pos) + getPersonX(pB, startLayout.pos)) / 2 : null;
+
+  const isCollapsing = expandedCollateralCouples.has(cKey);
+  if (isCollapsing) {
+    expandedCollateralCouples.delete(cKey);
+    if (currentPersonId && info.allCollateralIds.includes(currentPersonId)) {
+      closePersonSheet();
+    }
+  } else {
+    expandedCollateralCouples.add(cKey);
+  }
+
+  const targetLayout = computeTreeLayoutForSet(expandedCollateralCouples);
+  activeLayout = targetLayout;
+  updateCollateralToggleUi();
+
+  const newMidX = (pA && pB) ? (getPersonX(pA, targetLayout.pos) + getPersonX(pB, targetLayout.pos)) / 2 : null;
+
+  const unionVisible = new Set([...startLayout.visibleIds, ...targetLayout.visibleIds]);
+  const maxWidth = Math.max(startLayout.width, targetLayout.width);
+
+  const directAnchorStart = info.directChildId && startLayout.pos[info.directChildId] !== undefined
+    ? startLayout.pos[info.directChildId]
+    : (oldMidX || 0);
+  const directAnchorEnd = info.directChildId && targetLayout.pos[info.directChildId] !== undefined
+    ? targetLayout.pos[info.directChildId]
+    : (newMidX || 0);
+
+  const fullStartPos = { ...startLayout.pos };
+  const fullEndPos = { ...targetLayout.pos };
+  info.allCollateralIds.forEach(cid => {
+    if (fullStartPos[cid] === undefined) fullStartPos[cid] = directAnchorStart;
+    if (fullEndPos[cid] === undefined) fullEndPos[cid] = directAnchorEnd;
+  });
+
+  renderTreeGraph({
+    xOverrideMap: fullStartPos,
+    visibleSetOverride: unionVisible,
+    canvasWidthOverride: maxWidth
+  });
+
+  const viewportEl = document.getElementById("treeViewport");
+  const startTransform = (viewportEl && typeof d3 !== "undefined") ? d3.zoomTransform(viewportEl) : null;
+  const deltaTx = (startTransform && oldMidX !== null && newMidX !== null)
+    ? (oldMidX - newMidX) * startTransform.k
+    : 0;
+
+  const durationMs = 360;
+  const t0 = performance.now();
+
+  const step = (now) => {
+    const rawT = Math.min(1, (now - t0) / durationMs);
+    const ease = 1 - Math.pow(1 - rawT, 3);
+
+    const framePos = {};
+    unionVisible.forEach(id => {
+      const sx = fullStartPos[id] ?? fullEndPos[id] ?? 0;
+      const ex = fullEndPos[id] ?? sx;
+      framePos[id] = sx + (ex - sx) * ease;
+    });
+
+    const alphaMap = {};
+    info.allCollateralIds.forEach(cid => {
+      alphaMap[cid] = isCollapsing ? (1 - ease) : ease;
+    });
+
+    applyLiveTreePositions(framePos, alphaMap);
+
+    if (startTransform && d3SvgSelection && d3ZoomBehavior && deltaTx !== 0) {
+      const nextTransform = d3.zoomIdentity
+        .translate(startTransform.x + deltaTx * ease, startTransform.y)
+        .scale(startTransform.k);
+      d3SvgSelection.call(d3ZoomBehavior.transform, nextTransform);
+    }
+
+    if (rawT < 1) {
+      treeLayoutAnimFrame = requestAnimationFrame(step);
+    } else {
+      treeLayoutAnimFrame = null;
+      lastLiveFramePos = null;
+      activeCanvasWidth = targetLayout.width;
+      if (isCollapsing) {
+        renderTreeGraph();
+      } else {
+        applyLiveTreePositions(targetLayout.pos, null);
+        lastLiveFramePos = null;
+        const zoomLayerEl = document.getElementById("treeZoomLayer");
+        const svgEl = document.getElementById("treeSvgLayer");
+        if (zoomLayerEl) zoomLayerEl.style.width = `${targetLayout.width}px`;
+        if (svgEl) svgEl.setAttribute("width", String(targetLayout.width));
+      }
+    }
+  };
+
+  treeLayoutAnimFrame = requestAnimationFrame(step);
+}
+
+function renderTreeGraph(renderOpts = null) {
   const svgEl = document.getElementById("treeSvgLayer");
   const nodesLayer = document.getElementById("treeNodesLayer");
+  const zoomLayerEl = document.getElementById("treeZoomLayer");
   if (!svgEl || !nodesLayer) return;
+
+  if (!coupleCollateralMap.size) rebuildCoupleCollateralMap();
+  if (!Object.keys(activeLayout.pos).length) {
+    refreshActiveTreeLayout();
+  }
+
+  const xMap = renderOpts?.xOverrideMap || activeLayout.pos;
+  const visSet = renderOpts?.visibleSetOverride || activeLayout.visibleIds;
+  const canvasWidth = renderOpts?.canvasWidthOverride || activeLayout.width;
+  activeCanvasWidth = canvasWidth;
+
+  if (zoomLayerEl) zoomLayerEl.style.width = `${canvasWidth}px`;
+  svgEl.setAttribute("width", String(canvasWidth));
 
   svgEl.innerHTML = "";
   nodesLayer.innerHTML = "";
+  liveTreeBindings = { cards: [], curves: [], couples: [] };
+  updateCollateralToggleUi();
 
   // 1. Render subtle horizontal Generation Guide Bands & Guide Lines in SVG
   getGenerationBands().forEach((band, idx) => {
@@ -232,7 +612,7 @@ function renderTreeGraph() {
       const rect = document.createElementNS("http://www.w3.org/2000/svg", "rect");
       rect.setAttribute("x", "30");
       rect.setAttribute("y", String(bandTopY));
-      rect.setAttribute("width", "4060");
+      rect.setAttribute("width", String(canvasWidth - 60));
       rect.setAttribute("height", "138");
       rect.setAttribute("rx", "24");
       rect.setAttribute("fill", "rgba(241, 245, 249, 0.55)");
@@ -242,7 +622,7 @@ function renderTreeGraph() {
     const guideLine = document.createElementNS("http://www.w3.org/2000/svg", "line");
     guideLine.setAttribute("x1", "48");
     guideLine.setAttribute("y1", String(bandTopY));
-    guideLine.setAttribute("x2", "4070");
+    guideLine.setAttribute("x2", String(canvasWidth - 50));
     guideLine.setAttribute("y2", String(bandTopY));
     guideLine.setAttribute("stroke", "rgba(148, 163, 184, 0.28)");
     guideLine.setAttribute("stroke-width", "1");
@@ -257,7 +637,7 @@ function renderTreeGraph() {
   TREE_CONNECTIONS.forEach(conn => {
     const pFrom = PEOPLE_DATA[conn.from];
     const pTo = PEOPLE_DATA[conn.to];
-    if (!isNodeVisibleOnTree(pFrom) || !isNodeVisibleOnTree(pTo)) return;
+    if (!isNodeVisibleOnTree(pFrom, visSet) || !isNodeVisibleOnTree(pTo, visSet)) return;
     if (!connsByChild[conn.to]) connsByChild[conn.to] = [];
     connsByChild[conn.to].push(conn);
   });
@@ -266,8 +646,10 @@ function renderTreeGraph() {
     c => (c.a === id1 && c.b === id2) || (c.a === id2 && c.b === id1)
   );
 
-  const drawCurve = ({ x1, y1, x2, y2, branch, isDirect, isStep, dimmed }) => {
+  const drawCurve = ({ targetId, getX1, y1, getX2, y2, branch, isDirect, isStep, dimmed }) => {
     const meta = BRANCH_META[branch] || BRANCH_META.gerlach;
+    const x1 = getX1(xMap);
+    const x2 = getX2(xMap);
     const midY = y1 + (y2 - y1) * 0.5;
     const pathData = `M ${x1} ${y1} C ${x1} ${midY}, ${x2} ${midY}, ${x2} ${y2}`;
 
@@ -277,8 +659,9 @@ function renderTreeGraph() {
     path.setAttribute("stroke", meta.color);
 
     const isHighlightedDirect = isDirect && (currentBranchFilter === "direct" || currentBranchFilter === "all");
+    const baseOpacity = dimmed ? 0.12 : (isStep ? 0.55 : 0.82);
     path.setAttribute("stroke-width", isHighlightedDirect ? "3" : "2.2");
-    path.setAttribute("stroke-opacity", dimmed ? "0.12" : (isStep ? "0.55" : "0.82"));
+    path.setAttribute("stroke-opacity", String(baseOpacity));
 
     if (isStep) {
       path.setAttribute("stroke-dasharray", "5 5");
@@ -287,53 +670,52 @@ function renderTreeGraph() {
     }
 
     svgEl.appendChild(path);
+    liveTreeBindings.curves.push({ el: path, targetId, getX1, y1, getX2, y2, baseOpacity });
   };
 
   Object.entries(connsByChild).forEach(([targetId, conns]) => {
     const target = PEOPLE_DATA[targetId];
-    if (!target || !isNodeVisibleOnTree(target)) return;
-    const x2 = getPersonX(target);
+    if (!target || !isNodeVisibleOnTree(target, visSet)) return;
     const y2 = target.y - CARD_HEIGHT / 2 + 2;
     const matchTarget = isPersonMatchingFilter(target, currentBranchFilter);
 
     // Special case: node with 3 incoming step connections (oral tradition + indirect record)
-    if (targetId === "maria" && conns.length === 3) {
-      const pGerlach = PEOPLE_DATA.gerlach;
-      const pMaria = PEOPLE_DATA.ksenia;
-      const pPyotr = PEOPLE_DATA.pyotr;
-      if (pGerlach && pMaria) {
-        const dimmedTradition = !(
-          (isPersonMatchingFilter(pGerlach, currentBranchFilter) || isPersonMatchingFilter(pMaria, currentBranchFilter)) &&
+    if (conns.length === 3) {
+      const sortedParents = conns.map(c => PEOPLE_DATA[c.from]).filter(Boolean).sort((a, b) => (a.x || 0) - (b.x || 0));
+      if (sortedParents.length === 3) {
+        const [pLeft, pMid, pRight] = sortedParents;
+        const dimmedLeft = !(
+          (isPersonMatchingFilter(pLeft, currentBranchFilter) || isPersonMatchingFilter(pMid, currentBranchFilter)) &&
           matchTarget
         );
         drawCurve({
-          x1: (getPersonX(pGerlach) + getPersonX(pMaria)) / 2,
-          y1: (pGerlach.y + pMaria.y) / 2 + 12,
-          x2,
+          targetId,
+          getX1: (m) => (getPersonX(pLeft, m) + getPersonX(pMid, m)) / 2,
+          y1: (pLeft.y + pMid.y) / 2 + 12,
+          getX2: (m) => getPersonX(target, m),
           y2,
-          branch: "gerlach",
+          branch: conns[0].branch || "gerlach",
           isDirect: false,
           isStep: true,
-          dimmed: dimmedTradition
+          dimmed: dimmedLeft
         });
-      }
-      if (pMaria && pPyotr) {
-        const dimmedParents = !(
-          (isPersonMatchingFilter(pMaria, currentBranchFilter) || isPersonMatchingFilter(pPyotr, currentBranchFilter)) &&
+        const dimmedRight = !(
+          (isPersonMatchingFilter(pMid, currentBranchFilter) || isPersonMatchingFilter(pRight, currentBranchFilter)) &&
           matchTarget
         );
         drawCurve({
-          x1: (getPersonX(pMaria) + getPersonX(pPyotr)) / 2,
-          y1: (pMaria.y + pPyotr.y) / 2 + 12,
-          x2,
+          targetId,
+          getX1: (m) => (getPersonX(pMid, m) + getPersonX(pRight, m)) / 2,
+          y1: (pMid.y + pRight.y) / 2 + 12,
+          getX2: (m) => getPersonX(target, m),
           y2,
-          branch: "gerlach",
+          branch: conns[0].branch || "gerlach",
           isDirect: false,
           isStep: true,
-          dimmed: dimmedParents
+          dimmed: dimmedRight
         });
+        return;
       }
-      return;
     }
 
     // Two parents connected by a marriage node
@@ -351,9 +733,10 @@ function renderTreeGraph() {
           chosenBranch = currentBranchFilter;
         }
         drawCurve({
-          x1: (getPersonX(p1) + getPersonX(p2)) / 2,
+          targetId,
+          getX1: (m) => (getPersonX(p1, m) + getPersonX(p2, m)) / 2,
           y1: (p1.y + p2.y) / 2 + 12,
-          x2,
+          getX2: (m) => getPersonX(target, m),
           y2,
           branch: chosenBranch,
           isDirect: anyDirect,
@@ -367,12 +750,13 @@ function renderTreeGraph() {
     // Single parent -> child
     conns.forEach(conn => {
       const source = PEOPLE_DATA[conn.from];
-      if (!source || !isNodeVisibleOnTree(source)) return;
+      if (!source || !isNodeVisibleOnTree(source, visSet)) return;
       const matchSource = isPersonMatchingFilter(source, currentBranchFilter);
       drawCurve({
-        x1: getPersonX(source),
+        targetId,
+        getX1: (m) => getPersonX(source, m),
         y1: source.y + CARD_HEIGHT / 2 - 2,
-        x2,
+        getX2: (m) => getPersonX(target, m),
         y2,
         branch: conn.branch,
         isDirect: Boolean(conn.isDirect),
@@ -382,11 +766,11 @@ function renderTreeGraph() {
     });
   });
 
-  // 3. Render Couple horizontal connectors & badges on top of curve origins
+  // 3. Render Couple horizontal connectors & interactive collateral badges on top of curve origins
   COUPLE_LINKS.forEach(cLink => {
     const pA = PEOPLE_DATA[cLink.a];
     const pB = PEOPLE_DATA[cLink.b];
-    if (!isNodeVisibleOnTree(pA) || !isNodeVisibleOnTree(pB)) return;
+    if (!isNodeVisibleOnTree(pA, visSet) || !isNodeVisibleOnTree(pB, visSet)) return;
 
     const matchA = isPersonMatchingFilter(pA, currentBranchFilter);
     const matchB = isPersonMatchingFilter(pB, currentBranchFilter);
@@ -397,8 +781,8 @@ function renderTreeGraph() {
       ? BRANCH_META[currentBranchFilter]
       : defaultMeta;
 
-    const xA = getPersonX(pA);
-    const xB = getPersonX(pB);
+    const xA = getPersonX(pA, xMap);
+    const xB = getPersonX(pB, xMap);
     const midX = (xA + xB) / 2;
     const midY = (pA.y + pB.y) / 2;
 
@@ -426,31 +810,85 @@ function renderTreeGraph() {
     lineB.setAttribute("stroke-dasharray", cLink.badge === "✦" ? "5 4" : "none");
     g.appendChild(lineB);
 
+    const cKey = getCoupleKey(cLink.a, cLink.b);
+    const colInfo = coupleCollateralMap.get(cKey);
     const badgeGroup = document.createElementNS("http://www.w3.org/2000/svg", "g");
-    if (!anyMatch) badgeGroup.setAttribute("class", "tree-link-dimmed");
+    badgeGroup.setAttribute("transform", `translate(${midX}, ${midY})`);
 
-    const circle = document.createElementNS("http://www.w3.org/2000/svg", "circle");
-    circle.setAttribute("cx", String(midX));
-    circle.setAttribute("cy", String(midY));
-    circle.setAttribute("r", "12");
-    circle.setAttribute("fill", "#ffffff");
-    circle.setAttribute("stroke", (matchA !== matchB) ? activeMeta.border : defaultMeta.border);
-    circle.setAttribute("stroke-width", "2");
-    badgeGroup.appendChild(circle);
+    if (colInfo && colInfo.totalCount > 0) {
+      const isExpanded = expandedCollateralCouples.has(cKey);
+      const count = colInfo.totalCount;
+      badgeGroup.setAttribute("class", `couple-toggle-pill ${!anyMatch ? "tree-link-dimmed" : ""}`.trim());
+      badgeGroup.setAttribute("role", "button");
+      badgeGroup.setAttribute("aria-expanded", isExpanded ? "true" : "false");
 
-    const iconText = document.createElementNS("http://www.w3.org/2000/svg", "text");
-    iconText.setAttribute("x", String(midX));
-    iconText.setAttribute("y", String(midY + 4));
-    iconText.setAttribute("text-anchor", "middle");
-    iconText.setAttribute("font-size", "11");
-    iconText.textContent = cLink.badge;
-    badgeGroup.appendChild(iconText);
+      const titleEl = document.createElementNS("http://www.w3.org/2000/svg", "title");
+      titleEl.textContent = isExpanded
+        ? `Згорнути бічних родичів цієї сім'ї (${count})`
+        : `Показати бічних родичів цієї сім'ї (+${count})`;
+      badgeGroup.appendChild(titleEl);
+
+      const pill = document.createElementNS("http://www.w3.org/2000/svg", "rect");
+      pill.setAttribute("x", "-24");
+      pill.setAttribute("y", "-12");
+      pill.setAttribute("width", "48");
+      pill.setAttribute("height", "24");
+      pill.setAttribute("rx", "12");
+      pill.setAttribute("fill", isExpanded ? "#f59e0b" : "#fffbeb");
+      pill.setAttribute("stroke", isExpanded ? "#b45309" : "#d97706");
+      pill.setAttribute("stroke-width", "1.8");
+      badgeGroup.appendChild(pill);
+
+      const iconText = document.createElementNS("http://www.w3.org/2000/svg", "text");
+      iconText.setAttribute("x", "0");
+      iconText.setAttribute("y", "3.8");
+      iconText.setAttribute("text-anchor", "middle");
+      iconText.setAttribute("font-size", "10.5");
+      iconText.setAttribute("font-weight", "700");
+      iconText.setAttribute("fill", isExpanded ? "#0f172a" : "#92400e");
+      iconText.textContent = `${cLink.badge} ${isExpanded ? "−" : "+"}${count}`;
+      badgeGroup.appendChild(iconText);
+
+      ["mousedown", "touchstart"].forEach(evt => {
+        badgeGroup.addEventListener(evt, (e) => e.stopPropagation(), { passive: true });
+      });
+      badgeGroup.addEventListener("click", (e) => {
+        e.stopPropagation();
+        toggleCoupleCollateral(cKey);
+      });
+    } else {
+      if (!anyMatch) badgeGroup.setAttribute("class", "tree-link-dimmed");
+
+      const circle = document.createElementNS("http://www.w3.org/2000/svg", "circle");
+      circle.setAttribute("cx", "0");
+      circle.setAttribute("cy", "0");
+      circle.setAttribute("r", "12");
+      circle.setAttribute("fill", "#ffffff");
+      circle.setAttribute("stroke", (matchA !== matchB) ? activeMeta.border : defaultMeta.border);
+      circle.setAttribute("stroke-width", "2");
+      badgeGroup.appendChild(circle);
+
+      const iconText = document.createElementNS("http://www.w3.org/2000/svg", "text");
+      iconText.setAttribute("x", "0");
+      iconText.setAttribute("y", "4");
+      iconText.setAttribute("text-anchor", "middle");
+      iconText.setAttribute("font-size", "11");
+      iconText.textContent = cLink.badge;
+      badgeGroup.appendChild(iconText);
+    }
 
     g.appendChild(badgeGroup);
     svgEl.appendChild(g);
+    liveTreeBindings.couples.push({ pA, pB, midY, lineA, lineB, badgeGroup });
   });
 
   // 3.5. Render Generation Coordinate Labels above Bezier lines
+  const repeatMarkers = [];
+  for (let rx = 1480; rx < canvasWidth - 520; rx += 1300) {
+    repeatMarkers.push({ x: rx, anchor: "middle", anchorCenter: rx });
+  }
+  repeatMarkers.push({ x: canvasWidth - 70, anchor: "end", anchorCenter: canvasWidth - 160 });
+
   getGenerationBands().forEach(band => {
     const labelGroup = document.createElementNS("http://www.w3.org/2000/svg", "g");
     const labelY = band.y - 56;
@@ -467,11 +905,7 @@ function renderTreeGraph() {
     text.textContent = band.label.toUpperCase();
     labelGroup.appendChild(text);
 
-    [
-      { x: 1480, anchor: "middle", anchorCenter: 1480 },
-      { x: 2760, anchor: "middle", anchorCenter: 2760 },
-      { x: 4050, anchor: "end", anchorCenter: 3960 }
-    ].forEach(marker => {
+    repeatMarkers.forEach(marker => {
       const repeatText = document.createElementNS("http://www.w3.org/2000/svg", "text");
       repeatText.setAttribute("class", "gen-repeat-label");
       repeatText.setAttribute("data-anchor-x", String(marker.anchorCenter));
@@ -492,7 +926,7 @@ function renderTreeGraph() {
 
   // 4. Render Crisp HTML Person Cards
   Object.values(PEOPLE_DATA).forEach(person => {
-    if (!isNodeVisibleOnTree(person)) return;
+    if (!isNodeVisibleOnTree(person, visSet)) return;
     const effectiveBranch = (currentBranchFilter === "rudenko" && person.id === "irina_rudenko")
       ? "rudenko"
       : person.branch;
@@ -508,7 +942,7 @@ function renderTreeGraph() {
       !matched ? "tree-node-dimmed" : ""
     ].join(" ");
 
-    card.style.left = `${getPersonX(person) - CARD_WIDTH / 2}px`;
+    card.style.left = `${getPersonX(person, xMap) - CARD_WIDTH / 2}px`;
     card.style.top = `${person.y - CARD_HEIGHT / 2}px`;
     card.style.height = `${CARD_HEIGHT}px`;
     card.style.borderColor = isSelected ? "#d97706" : meta.border;
@@ -561,6 +995,7 @@ function renderTreeGraph() {
     });
 
     nodesLayer.appendChild(card);
+    liveTreeBindings.cards.push({ el: card, person, dimmed: !matched });
   });
 
   hydrateEncryptedImages(nodesLayer);
@@ -609,6 +1044,8 @@ function initInteractiveTree() {
     fitTreeToFilter(currentBranchFilter, true);
   });
 
+  rebuildCoupleCollateralMap();
+  refreshActiveTreeLayout();
   renderTreeGraph();
   requestAnimationFrame(() => {
     fitTreeToFilter("all", false);
@@ -894,9 +1331,14 @@ function renderFormattedBiography(container, rawFacts) {
 function selectPerson(personId, options = { center: true, openSheet: true }) {
   const person = PEOPLE_DATA[personId];
   if (!person) return;
-  if (person.isCollateral && !showCollateralRelatives) {
-    showCollateralRelatives = true;
-    updateCollateralToggleUi();
+  if (person.isCollateral && !isNodeVisibleOnTree(person)) {
+    const ownerCoupleKey = findOwningCoupleKeyForCollateral(personId);
+    if (ownerCoupleKey) {
+      expandedCollateralCouples.add(ownerCoupleKey);
+    } else {
+      coupleCollateralMap.forEach((_, k) => expandedCollateralCouples.add(k));
+    }
+    refreshActiveTreeLayout();
     renderTreeGraph();
   }
   currentPersonId = personId;
@@ -2013,11 +2455,21 @@ window.addEventListener("DOMContentLoaded", async () => {
 
   updateCollateralToggleUi();
   document.getElementById("toggleCollateralBtn")?.addEventListener("click", () => {
-    showCollateralRelatives = !showCollateralRelatives;
-    if (!showCollateralRelatives && currentPersonId && PEOPLE_DATA[currentPersonId]?.isCollateral) {
-      closePersonSheet();
+    if (treeLayoutAnimFrame) {
+      cancelAnimationFrame(treeLayoutAnimFrame);
+      treeLayoutAnimFrame = null;
     }
-    updateCollateralToggleUi();
+    if (!coupleCollateralMap.size) rebuildCoupleCollateralMap();
+    const allExpanded = coupleCollateralMap.size > 0 && expandedCollateralCouples.size >= coupleCollateralMap.size;
+    if (allExpanded) {
+      expandedCollateralCouples.clear();
+      if (currentPersonId && PEOPLE_DATA[currentPersonId]?.isCollateral) {
+        closePersonSheet();
+      }
+    } else {
+      coupleCollateralMap.forEach((_, k) => expandedCollateralCouples.add(k));
+    }
+    refreshActiveTreeLayout();
     renderTreeGraph();
     fitTreeToFilter(currentBranchFilter, true);
   });
