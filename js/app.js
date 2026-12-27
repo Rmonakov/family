@@ -1121,27 +1121,49 @@ function getConnectedRelatives(personId) {
   const relatives = [];
   const seen = new Set();
 
+  TREE_CONNECTIONS.forEach(conn => {
+    if (conn.to === personId && PEOPLE_DATA[conn.from] && !seen.has(conn.from)) {
+      seen.add(conn.from);
+      const p = PEOPLE_DATA[conn.from];
+      relatives.push({
+        id: conn.from,
+        group: "parents",
+        rel: conn.parentLabel || "Батьки",
+        isHyp: Boolean(p.isHypothesis) || conn.type === "step",
+        person: p
+      });
+    }
+  });
+
   COUPLE_LINKS.forEach(c => {
-    if (c.a === personId && PEOPLE_DATA[c.b] && !seen.has(c.b)) {
-      seen.add(c.b);
-      relatives.push({ id: c.b, rel: "Подружжя / Пара", person: PEOPLE_DATA[c.b] });
-    } else if (c.b === personId && PEOPLE_DATA[c.a] && !seen.has(c.a)) {
-      seen.add(c.a);
-      relatives.push({ id: c.a, rel: "Подружжя / Пара", person: PEOPLE_DATA[c.a] });
+    const partnerId = c.a === personId ? c.b : (c.b === personId ? c.a : null);
+    if (partnerId && PEOPLE_DATA[partnerId] && !seen.has(partnerId)) {
+      seen.add(partnerId);
+      const p = PEOPLE_DATA[partnerId];
+      relatives.push({
+        id: partnerId,
+        group: "spouse",
+        rel: c.badge === "✦" ? "За переказом" : "Подружжя",
+        isHyp: Boolean(p.isHypothesis) || c.badge === "✦",
+        person: p
+      });
     }
   });
 
   TREE_CONNECTIONS.forEach(conn => {
-    if (conn.to === personId && PEOPLE_DATA[conn.from] && !seen.has(conn.from)) {
-      seen.add(conn.from);
-      relatives.push({ id: conn.from, rel: conn.parentLabel || "Батьки / Предки", person: PEOPLE_DATA[conn.from] });
-    } else if (conn.from === personId && PEOPLE_DATA[conn.to] && !seen.has(conn.to)) {
+    if (conn.from === personId && PEOPLE_DATA[conn.to] && !seen.has(conn.to)) {
       seen.add(conn.to);
-      relatives.push({ id: conn.to, rel: conn.label || "Діти / Нащадки", person: PEOPLE_DATA[conn.to] });
+      const p = PEOPLE_DATA[conn.to];
+      relatives.push({
+        id: conn.to,
+        group: "children",
+        rel: conn.label || "Діти",
+        isHyp: Boolean(p.isHypothesis) || conn.type === "step",
+        person: p
+      });
     }
   });
 
-  // Also include siblings sharing at least one parent
   const parentIds = new Set(TREE_CONNECTIONS.filter(c => c.to === personId).map(c => c.from));
   if (parentIds.size > 0) {
     TREE_CONNECTIONS.forEach(conn => {
@@ -1151,7 +1173,9 @@ function getConnectedRelatives(personId) {
         const isHyp = Boolean(sib.isHypothesis) || conn.type === "step";
         relatives.push({
           id: conn.to,
+          group: "siblings",
           rel: isHyp ? "Брат / сестра (ймовірно)" : "Брат / сестра",
+          isHyp,
           person: sib
         });
       }
@@ -1161,7 +1185,178 @@ function getConnectedRelatives(personId) {
   return relatives;
 }
 
-// ==================== FORMATTED BIOGRAPHY RENDERER ====================
+function extractPersonEditorialMeta(person) {
+  let cleanName = String(person.name || "").trim();
+  const extraNotes = [];
+
+  cleanName = cleanName.replace(/\s*\(нар\.\s*[^)]+\)/g, "");
+
+  const dashOutside = cleanName.match(/^([^(]+?(?:\([^)]{1,18}\))?)\s+—\s+(.+)$/);
+  if (dashOutside) {
+    cleanName = dashOutside[1].trim();
+    extraNotes.push(dashOutside[2].trim());
+  }
+
+  const trailingParen = cleanName.match(/^(.*?)\s*\(([^()]+)\)\s*(та\s+.+)?$/);
+  if (trailingParen) {
+    const inside = trailingParen[2].trim();
+    const after = (trailingParen[3] || "").trim();
+    const isShortAlias = inside.split(/\s+/).length === 1 && /^[А-ЯІЇЄҐA-Z][а-яіїєґa-z-]+$/.test(inside);
+    if (!isShortAlias) {
+      cleanName = trailingParen[1].trim();
+      extraNotes.unshift(inside);
+      if (after) extraNotes.push(after);
+    }
+  }
+
+  const marriedComma = cleanName.match(/^(.*?),\s*(у шлюбі\s+.+)$/i);
+  if (marriedComma) {
+    cleanName = marriedComma[1].trim();
+    extraNotes.unshift(marriedComma[2].trim());
+  }
+
+  const roleStr = String(person.role || "").trim();
+  const roleParts = roleStr.split(/\s*•\s*/).map(s => s.trim()).filter(Boolean);
+  const primaryKinship = (roleParts[0] || person.genRoman)
+    .replace(/\s*\((?:1[789]\d{2}|20\d{2}|нар\.|LVVA)[^)]*\)/gi, "")
+    .trim();
+
+  const subBits = [primaryKinship];
+  const noteText = extraNotes.join("; ");
+  const variantMatches = noteText.match(
+    /(у дівоцтві\s+[^;,—]+|уродж\.\s+[^;,—]+|у шлюбі\s+[^;,—]+|«[^»]+»|та її донька\s+[^;,—]+|та брат-близнюк\s+[^;,—]+|\b[A-ZĀČĒĢĪĶĻŅŠŪŽ][a-zāčēģīķļņšūž]+\s+[A-ZĀČĒĢĪĶĻŅŠŪŽ][a-zāčēģīķļņšūž]+\b)/gi
+  );
+  if (variantMatches) {
+    variantMatches.forEach(m => {
+      const cleaned = m.trim();
+      if (!subBits.some(b => b.toLowerCase().includes(cleaned.toLowerCase()))) {
+        subBits.push(cleaned);
+      }
+    });
+  }
+
+  // Verification status badge
+  const facts = String(person.facts || "");
+  const isOralOnly = !TREE_CONNECTIONS.some(c => c.to === person.id) &&
+    COUPLE_LINKS.some(cl => cl.a === person.id || cl.b === person.id) &&
+    COUPLE_LINKS.every(cl => (cl.a !== person.id && cl.b !== person.id) || cl.badge === "✦");
+
+  let statusBadge = { text: "✓ Родинний архів", cls: "bg-sky-50 text-sky-800 border-sky-200/80" };
+  if (isOralOnly || /за родинним переказом/i.test(roleStr)) {
+    statusBadge = { text: "🗣️ Переказ", cls: "bg-amber-50 text-amber-900 border-amber-300/80" };
+  } else if (person.isHypothesis) {
+    statusBadge = { text: "~ Гіпотеза", cls: "bg-amber-50 text-amber-900 border-amber-300/80" };
+  } else if (
+    person.docImage ||
+    (person.extraDocs && person.extraDocs.length > 0) ||
+    /(ЦДІАК|ДАКО|ДАК\b|LVVA|ЦАМО|ГАПО|FamilySearch|IRO|метричн|свідоцтв|сповідн|ревіз)/i.test(facts)
+  ) {
+    statusBadge = { text: "✓ Архів", cls: "bg-emerald-50 text-emerald-800 border-emerald-200/80" };
+  }
+
+  // Passport Cell 1: Lifespan / Birth-Death Dates (Note: avoid ASCII-only \b around Cyrillic words!)
+  const stripNonLifeDates = (s) => String(s || "")
+    .replace(/\(\s*(?:шлюб|фото|розписи|ревізія)\s+[^)]+\)/gi, " ")
+    .replace(/(?:^|[\s•,;])(?:шлюб|фото|розписи|ревізія)\s+[^);•,]+/gi, " ")
+    .trim();
+
+  const ownNameHead = String(person.name || "").split("—")[0];
+  const primaryDateSources = [
+    stripNonLifeDates(roleStr),
+    stripNonLifeDates(ownNameHead),
+    stripNonLifeDates(person.place || "")
+  ];
+
+  const lifeDatePatterns = [
+    /187\[6 або 0\?\]\s*р\.н\./i,
+    /(?:бл\.\s*|ор\.\s*|~)?(?:1[789]\d{2}|20[0-2]\d)\s*[–—-]\s*(?:†\s*)?(?:до\s+|після\s+)?(?:\d{1,2}(?:\/\d{1,2})?\.\d{2}\.)?(?:1[789]\d{2}|20[0-2]\d)/i,
+    /(?:нар\.\s*|хрещ\.\s*)?\d{1,2}\s*(?:\/|\()\s*\d{1,2}\)?\.\d{2}\.(?:1[789]\d{2}|20[0-2]\d)(?:\s*[–—-]\s*†?\s*(?:1[789]\d{2}|20[0-2]\d))?/i,
+    /(?:нар\.\s*|хрещ\.\s*)?\d{1,2}\.\d{2}\.(?:1[789]\d{2}|20[0-2]\d)(?:\s*[–—-]\s*†?\s*(?:1[789]\d{2}|20[0-2]\d))?/i,
+    /(?:бл\.\s*|орієнтовно\s*|ор\.\s*|~)\s*(?:1[789]\d{2}|20[0-2]\d)(?:[–-](?:1[789]\d{2}|20[0-2]\d))?(?:\s*р\.н\.)?/i,
+    /(?:нар\.\s*)?(?:1[789]\d{2}|20[0-2]\d)\s*р\.н\./i,
+    /нар\.\s*(?:1[789]\d{2}|20[0-2]\d)/i,
+    /†\s*(?:1[789]\d{2}|20[0-2]\d)(?:[–-](?:1[789]\d{2}|20[0-2]\d))?/i
+  ];
+
+  let dateLabel = "";
+  for (const src of primaryDateSources) {
+    for (const re of lifeDatePatterns) {
+      const m = src.match(re);
+      if (m) {
+        dateLabel = m[0].replace(/^орієнтовно\s*/i, "ор. ").replace(/\s+/g, " ").trim();
+        break;
+      }
+    }
+    if (dateLabel) break;
+  }
+  if (!dateLabel) {
+    const fallbackMatch = `${roleStr} ${person.place || ""}`.match(
+      /(?:фото|шлюб|розписи|ревізія|узаконена)\s*(?:\d{1,2}(?:\/\d{1,2})?\.\d{2}\.)?(?:1[789]\d{2})(?:[–-](?:1[789]\d{2}))?/i
+    );
+    dateLabel = fallbackMatch ? fallbackMatch[0].trim() : person.genRoman.replace(" покоління", " пок.");
+  }
+
+  // Passport Cell 2: Occupation / Estate / Milestone
+  let statusCell = "";
+  const roleAndPlace = `${roleStr} ${person.place || ""}`;
+  const uzakonInRole = roleStr.match(/узаконена\s+\d{4}/i);
+  const profRules = [
+    [/юрист,\s*старшина|народний суддя/i, "Юрист • суддя, старшина", `${roleStr} ${facts}`],
+    [/прадід-лікар|диплом КМІ/i, "Військовий лікар (КМІ)", `${roleStr} ${facts}`],
+    [/музтехнікум/i, "Музичний технікум", roleAndPlace],
+    [/дворянин,\s*касир/i, "Дворянин • касир ст.", `${roleStr} ${ownNameHead}`],
+    [/дворянин/i, "Дворянський стан", roleStr],
+    [/бригадир шевців/i, "Майстер-шевець", facts],
+    [/евакуювалася[^.]{0,40}взуттєвою|Семипалатинськ/i, "Евакуація 1941 • Київ", roleStr],
+    [/токарна майстерня|токар(?:\s|$|[,.])/i, "Токар • майстерня", facts],
+    [/політехнікум зв|електрозв|інженер[^.]{0,20}зв/i, "Бухгалтер • інженер зв'язку", facts],
+    [/танко-технічн/i, "Офіцер • інженер", facts],
+    [/театрознавиця/i, "Театрознавиця", roleAndPlace],
+    [/авторка карти роду/i, "Авторка схеми роду", roleAndPlace],
+    [/Материнська слава/i, "«Материнська слава»", roleStr],
+    [/\(поштар\)/i, "Поштар контори", roleAndPlace],
+    [/начальник поштово|поштово-телеграфн/i, "Поштово-телегр. служба", roleStr],
+    [/селянин-власник/i, "Селянин-власник", `${roleStr} ${ownNameHead}`]
+  ];
+  if (uzakonInRole) {
+    statusCell = "Узаконена 1906 • шлюб 1907";
+  } else {
+    for (const [re, label, target] of profRules) {
+      if (re.test(target)) {
+        statusCell = label;
+        break;
+      }
+    }
+  }
+  if (!statusCell) {
+    const marInRole = roleStr.match(/шлюб\s+[^)]+/i);
+    const uzakonInRole = roleStr.match(/узаконена\s+\d{4}/i);
+    if (marInRole) statusCell = marInRole[0].replace(/\)$/, "").trim();
+    else if (uzakonInRole) statusCell = "Узаконена 1906 • шлюб 1907";
+    else if (isOralOnly) statusCell = roleParts[1] || "Усний переказ";
+    else if (person.branch === "root") statusCell = "Центр дерева роду";
+    else if (person.isHypothesis) statusCell = "Дослідницька версія";
+    else if (person.isCollateral) statusCell = "Бічна лінія роду";
+    else if (/селян/i.test(facts.slice(0, 500))) statusCell = "Селянський стан";
+    else statusCell = "Пряма лінія роду";
+  }
+
+  // Passport Cell 3: Clean Geography
+  const cleanPlace = String(person.place || "Локація уточнюється")
+    .replace(/\s*\((?:нар\.|фото\s|~\d|1[789]\d\d|розписи|театрознавиця|авторка)[^)]*\)/gi, "")
+    .trim() || String(person.place || "—");
+
+  return {
+    cleanName,
+    heroSubtitle: subBits.join(" • "),
+    statusBadge,
+    dateLabel,
+    statusCell,
+    cleanPlace
+  };
+}
+
+// ==================== 4-LEVEL EDITORIAL BIOGRAPHY RENDERER (VARIANT C) ====================
 const BIO_NON_BREAK_ABBR = new Set([
   "м", "с", "вул", "бул", "пров", "просп", "пл", "ім", "свящ", "прот", "ряд",
   "кн", "кв", "буд", "арк", "зв", "об", "ф", "оп", "спр", "ч", "п", "див",
@@ -1220,7 +1415,12 @@ function splitBioSentences(text) {
 }
 
 function formatBioLeadIn(text) {
-  const escaped = linkifySafeHtml(escapeHtml(text));
+  let escaped = linkifySafeHtml(escapeHtml(text));
+  // Subtle italic highlight for verbatim historical quotes with old orthography or longer document excerpts
+  escaped = escaped.replace(/«([^»]{32,})»/g, (full, inner) => {
+    if (inner.includes("<a ")) return full;
+    return `<em class="italic text-slate-800 bg-slate-100/85 px-1 rounded">«${inner}»</em>`;
+  });
   if (/^Ймовірно,\s*не підтверджено[^:]{0,28}:/.test(escaped)) {
     return escaped.replace(/^(Ймовірно,\s*не підтверджено[^:]{0,28}:)(\s+)/, '<strong class="font-semibold text-amber-800">$1</strong>$2');
   }
@@ -1230,60 +1430,120 @@ function formatBioLeadIn(text) {
   return escaped.replace(/^([А-ЯІЇЄҐA-Z][^:.!?]{1,52}:)(\s+)/, '<strong class="font-semibold text-slate-900">$1</strong>$2');
 }
 
-function renderFormattedBiography(container, rawFacts) {
+function extractMilestoneYearBadge(blockText) {
+  const head = String(blockText || "").slice(0, 95);
+  const full = String(blockText || "");
+  const rangeMatch = head.match(/\b((?:1[789]\d{2}|20[0-2]\d)\s*[–-]\s*(?:1[789]\d{2}|20[0-2]\d))\b/);
+  if (rangeMatch) return rangeMatch[1].replace(/\s+/g, "");
+
+  const decadeMatch = head.match(/\b((?:1[89]\d0|20[012]0)-(?:х|ті|тих))\b/i);
+  if (decadeMatch) return `${decadeMatch[1].slice(0, 4)}-ті`;
+
+  const approxMatch = head.match(/(?:близько|бл\.|орієнтовно|~)\s*(1[789]\d{2}|20[0-2]\d)\b/i);
+  if (approxMatch) return `~${approxMatch[1]}`;
+
+  const headYear = head.match(/\b(1[789]\d{2}|20[0-2]\d)\b/);
+  if (headYear) {
+    const y1 = Number(headYear[1]);
+    const allYears = Array.from(full.matchAll(/\b(1[789]\d{2}|20[0-2]\d)\b/g)).map(m => Number(m[1]));
+    const maxY = allYears.length ? Math.max(...allYears) : y1;
+    if (maxY > y1 && maxY - y1 <= 15 && full.length < 420) {
+      return `${y1}–${maxY}`;
+    }
+    return String(y1);
+  }
+  return null;
+}
+
+function renderFormattedBiography(container, rawFacts, person = null) {
   if (!container) return;
   container.innerHTML = "";
   const text = String(rawFacts || "").trim();
   if (!text) return;
 
+  const meta = BRANCH_META[person?.branch] || BRANCH_META.gerlach;
   const rawBlocks = text.split(/\n\s*\n+/).map(b => b.trim()).filter(Boolean);
-  const blocks = [];
 
-  const pivotRe = /^(Діти\b|Батьки\b|Дружина\b|Чоловік\b|Сестра\b|Брат\b|Серед дітей\b|Ймовірно, старшим|За фахом\b|Трудовий шлях\b|Починала трудовий шлях\b|Учасник\b|Нагороджен|Відзначен|До війни\b|У липні 1941\b|В евакуації\b|Після війни\b|Після визволення\b|Переїхав|Незалежне підтвердження\b|На архівному знімку\b|У 1990-х\b|Указом\b|11 \(24\)|Окремо\b|За спогадами\b|За родинним переказом\b|На звороті\b|В оригіналі\b|Передшлюбна\b|Статус\b)/;
-  const sourceRe = /^(Джерело|Джерела|Архівне джерело|Першоджерело)\s*[:—–-]/i;
+  const narrativeBlocks = [];
+  const calloutBlocks = [];
+  const archivalBlocks = [];
+  let inArchivalSection = false;
+
+  const pivotRe = /^(Діти\b|Відомі діти\b|Батьки\b|Дружина\b|Чоловік\b|Сестра\b|Брат\b|Серед дітей\b|Ймовірно, старшим|За фахом\b|Трудовий шлях\b|Починала трудовий шлях\b|Учасник\b|Нагороджен|Відзначен|До війни\b|У червні 1941\b|У липні 1941\b|24 червня 1941\b|В евакуації\b|Після війни\b|Після визволення\b|Переїхав|Незалежне підтвердження\b|На архівному знімку\b|На студійному портреті\b|У 1990-х\b|Указом\b|11 \(24\)|16 квітня 1945\b|23 квітня\b|У жовтні 1947\b|З вересня 1969\b|Окремо\b|За спогадами\b|За спогадом\b|За родинним переказом\b|На звороті\b|Шлюб офіційно\b|Статус\b)/;
+  const sourceRe = /^(Джерело|Джерела|Архівне джерело|Першоджерело|Джерело для дати|Передшлюбна анкета LVVA)\s*[:—–\s]/i;
   const noteRe = /^(Примітка|Важлива примітка|Примітка для архівних пошуків|Увага)\s*[:—–-]/i;
 
   rawBlocks.forEach(rawBlock => {
     if (/^Документи й подробиці:?$/i.test(rawBlock)) {
-      blocks.push({ type: "heading", text: "Документи й подробиці" });
+      inArchivalSection = true;
       return;
     }
     if (/^Можливо\s*[:,]/i.test(rawBlock)) {
-      blocks.push({ type: "hypothesis", text: rawBlock });
+      calloutBlocks.push({ type: "hypothesis", text: rawBlock });
       return;
     }
     if (/^Сімейна історія\s*:/i.test(rawBlock)) {
-      blocks.push({ type: "story", text: rawBlock });
+      calloutBlocks.push({ type: "story", text: rawBlock });
       return;
     }
+
+    if (inArchivalSection) {
+      const sentences = splitBioSentences(rawBlock);
+      const bodySents = [];
+      sentences.forEach(s => {
+        if (sourceRe.test(s)) {
+          if (bodySents.length) {
+            archivalBlocks.push({ type: "arch_body", text: bodySents.join(" ") });
+            bodySents.length = 0;
+          }
+          archivalBlocks.push({ type: "source", text: s });
+        } else if (noteRe.test(s)) {
+          if (bodySents.length) {
+            archivalBlocks.push({ type: "arch_body", text: bodySents.join(" ") });
+            bodySents.length = 0;
+          }
+          calloutBlocks.push({ type: "note", text: s });
+        } else {
+          bodySents.push(s);
+        }
+      });
+      if (bodySents.length) {
+        archivalBlocks.push({ type: "arch_body", text: bodySents.join(" ") });
+      }
+      return;
+    }
+
     const sentences = splitBioSentences(rawBlock);
     let current = [];
     let currentLen = 0;
 
     const flushCurrent = () => {
       if (current.length > 0) {
-        blocks.push({ type: "body", text: current.join(" ") });
+        narrativeBlocks.push({ type: "body", text: current.join(" ") });
         current = [];
         currentLen = 0;
       }
     };
 
-    sentences.forEach(s => {
+    sentences.forEach((s, idx) => {
       if (sourceRe.test(s)) {
         flushCurrent();
-        blocks.push({ type: "source", text: s });
+        archivalBlocks.push({ type: "source", text: s });
         return;
       }
       if (noteRe.test(s)) {
         flushCurrent();
-        blocks.push({ type: "note", text: s });
+        calloutBlocks.push({ type: "note", text: s });
         return;
       }
 
+      // Keep the very first Lead Summary crisp (1-2 short sentences, <= 215 chars)
+      const isLeadEnd = narrativeBlocks.length === 0 && current.length >= 1 && (currentLen >= 135 || (currentLen + s.length) > 240);
       const isPivot = pivotRe.test(s);
       const shouldBreak = current.length > 0 && (
-        (isPivot && currentLen >= 130) ||
-        (current.length >= 2 && currentLen >= 270) ||
+        isLeadEnd ||
+        (isPivot && currentLen >= 110) ||
+        (current.length >= 2 && currentLen >= 250) ||
         current.length >= 3
       );
 
@@ -1297,35 +1557,132 @@ function renderFormattedBiography(container, rawFacts) {
     flushCurrent();
   });
 
-  blocks.forEach(block => {
-    if (block.type === "heading") {
-      const h = document.createElement("div");
-      h.className = "pt-2.5 mt-1 border-t border-slate-200/80 text-[11px] font-bold uppercase tracking-wider text-slate-400";
-      h.textContent = block.text;
-      container.appendChild(h);
-    } else if (block.type === "source") {
-      const box = document.createElement("div");
-      box.className = "bg-slate-50 border-l-2 border-slate-300 rounded-r-xl px-3 py-2 text-[12px] text-slate-600 leading-relaxed";
-      box.innerHTML = formatBioLeadIn(block.text);
-      container.appendChild(box);
-    } else if (block.type === "hypothesis" || block.type === "story") {
-      const box = document.createElement("div");
-      box.className = "bg-amber-50/90 border border-amber-300/80 border-l-4 border-l-amber-500 rounded-xl px-3.5 py-2.5 text-[13px] text-amber-950 leading-relaxed";
-      const badgeLabel = block.type === "story" ? "~ переказ" : "~ ймовірно";
-      box.innerHTML = `<span class="inline-block text-[10px] font-bold uppercase tracking-wider px-1.5 py-0.5 rounded bg-amber-100 text-amber-800 border border-amber-300/80 mr-1.5 align-middle">${badgeLabel}</span>${formatBioLeadIn(block.text)}`;
-      container.appendChild(box);
-    } else if (block.type === "note") {
-      const box = document.createElement("div");
-      box.className = "bg-amber-50/70 border-l-2 border-amber-400 rounded-r-xl px-3 py-2 text-[12.5px] text-slate-700 leading-relaxed";
-      box.innerHTML = formatBioLeadIn(block.text);
-      container.appendChild(box);
+  // Level 1: Lead Summary
+  if (narrativeBlocks.length > 0) {
+    const lead = narrativeBlocks[0];
+    const leadEl = document.createElement("div");
+    leadEl.className = "rounded-xl bg-slate-50/95 border border-slate-200/80 border-l-[3.5px] px-3.5 py-2.5 text-[13.5px] text-slate-900 leading-relaxed";
+    leadEl.style.borderLeftColor = meta.color;
+    leadEl.innerHTML = formatBioLeadIn(lead.text);
+    container.appendChild(leadEl);
+  }
+
+  // Level 2: Chronological Milestones & Thematic Narrative
+  const restBlocks = narrativeBlocks.slice(1);
+  let activeRail = null;
+
+  restBlocks.forEach(block => {
+    const yearBadge = extractMilestoneYearBadge(block.text);
+    if (yearBadge) {
+      if (!activeRail) {
+        activeRail = document.createElement("div");
+        activeRail.className = "border-l-2 border-slate-200/90 ml-1.5 pl-3.5 space-y-2.5 py-0.5";
+        container.appendChild(activeRail);
+      }
+      const item = document.createElement("div");
+      item.className = "relative leading-relaxed text-[13.2px] text-slate-700";
+      item.innerHTML = `
+        <span class="absolute -left-[19.5px] top-1.5 w-2.5 h-2.5 rounded-full border-2 border-white shadow-sm" style="background-color: ${escapeHtml(meta.color)}"></span>
+        <span class="inline-block font-mono text-[10.5px] font-bold px-1.5 py-0.5 rounded-md bg-slate-100 text-slate-800 border border-slate-200/90 mr-1.5 align-baseline">${escapeHtml(yearBadge)}</span>${formatBioLeadIn(block.text)}
+      `;
+      activeRail.appendChild(item);
     } else {
+      activeRail = null;
       const p = document.createElement("p");
-      p.className = "leading-relaxed";
+      p.className = "leading-relaxed text-[13.2px] text-slate-700";
       p.innerHTML = formatBioLeadIn(block.text);
       container.appendChild(p);
     }
   });
+
+  // Level 3: Semantic Callouts (Oral Family Stories, Hypotheses, Important Notes)
+  calloutBlocks.forEach(block => {
+    if (block.type === "story") {
+      const box = document.createElement("div");
+      box.className = "bg-amber-50/90 border border-amber-300/80 border-l-4 border-l-amber-500 rounded-xl px-3.5 py-2.5 text-[13px] text-amber-950 leading-relaxed";
+      const cleaned = block.text.replace(/^Сімейна історія\s*:\s*/i, "");
+      box.innerHTML = `<div class="text-[10px] font-bold uppercase tracking-wider text-amber-800 mb-1 flex items-center gap-1"><span>🗣️ Сімейна історія (усний переказ)</span></div><div>${formatBioLeadIn(cleaned)}</div>`;
+      container.appendChild(box);
+    } else if (block.type === "hypothesis") {
+      const box = document.createElement("div");
+      box.className = "bg-amber-50/60 border border-dashed border-amber-400/90 rounded-xl px-3.5 py-2.5 text-[13px] text-slate-800 leading-relaxed";
+      box.innerHTML = `<div class="text-[10px] font-bold uppercase tracking-wider text-amber-800 mb-1 flex items-center gap-1"><span>🔎 Дослідницька гіпотеза</span></div><div>${formatBioLeadIn(block.text)}</div>`;
+      container.appendChild(box);
+    } else if (block.type === "note") {
+      const box = document.createElement("div");
+      box.className = "bg-slate-50 border-l-2 border-amber-400 rounded-r-xl px-3 py-2 text-[12.5px] text-slate-700 leading-relaxed";
+      box.innerHTML = formatBioLeadIn(block.text);
+      container.appendChild(box);
+    }
+  });
+
+  // Level 4: Collapsible Archival Dossier (Documents, Ciphers & External Scan Links)
+  if (archivalBlocks.length > 0) {
+    const details = document.createElement("details");
+    details.className = "editorial-acc bg-slate-50/90 border border-slate-200/90 rounded-2xl overflow-hidden mt-1";
+    if (narrativeBlocks.length === 0) {
+      details.open = true;
+    }
+
+    const hasExtLinks = archivalBlocks.some(b => /https:\/\//.test(b.text));
+    const badgeHint = hasExtLinks ? "скани ↗" : `${archivalBlocks.length} зап.`;
+
+    const summary = document.createElement("summary");
+    summary.className = "px-3.5 py-2.5 cursor-pointer flex items-center justify-between gap-2 text-xs font-bold text-slate-700 hover:bg-slate-100/80 transition select-none";
+    summary.innerHTML = `
+      <span class="flex items-center gap-1.5 min-w-0">
+        <span>📂 Архівні витяги, шифри та джерела</span>
+        <span class="text-[10px] font-semibold px-1.5 py-0.5 rounded-md bg-white border border-slate-200 text-slate-600 whitespace-nowrap">${escapeHtml(badgeHint)}</span>
+      </span>
+      <span class="acc-chevron text-slate-500 transition-transform duration-200 text-[11px]">▾</span>
+    `;
+    details.appendChild(summary);
+
+    const bodyWrap = document.createElement("div");
+    bodyWrap.className = "px-3.5 pb-3 pt-2 border-t border-slate-200/70 space-y-2 text-[12.2px] text-slate-600 leading-relaxed";
+    archivalBlocks.forEach(ab => {
+      const div = document.createElement("div");
+      if (ab.type === "source") {
+        div.className = "bg-white border-l-2 border-slate-300 rounded-r-lg px-2.5 py-1.5 text-[11.8px] text-slate-600";
+      }
+      div.innerHTML = formatBioLeadIn(ab.text);
+      bodyWrap.appendChild(div);
+    });
+    details.appendChild(bodyWrap);
+    container.appendChild(details);
+  }
+}
+
+function collectPersonDocuments(person) {
+  const docs = [];
+  const seenKey = new Set();
+
+  if (person.docImage) {
+    const cleanPath = String(person.docImage).split("?")[0];
+    const meta = findPhotoDetails(person.docImage, person);
+    const title = person.docTitle || meta.title || "Оцифрований документ";
+    const desc = person.docDesc || meta.desc || "";
+    const techNotes = person.docTechNotes !== undefined ? person.docTechNotes : (meta.techNotes || "");
+    const photoLegend = meta.photoLegend || [];
+    seenKey.add(`${cleanPath}::${title}`);
+    docs.push({ img: person.docImage, cleanPath, title, desc, techNotes, photoLegend });
+  }
+
+  (person.extraDocs || []).forEach(ex => {
+    if (!ex || !ex.img) return;
+    const cleanPath = String(ex.img).split("?")[0];
+    const meta = findPhotoDetails(ex.img, person);
+    const title = ex.title || meta.title || "Архівний документ";
+    const key = `${cleanPath}::${title}`;
+    if (seenKey.has(key)) return;
+    seenKey.add(key);
+    const desc = ex.desc !== undefined ? ex.desc : (meta.desc || "");
+    const techNotes = ex.techNotes !== undefined ? ex.techNotes : (meta.techNotes || "");
+    const photoLegend = meta.photoLegend || [];
+    docs.push({ img: ex.img, cleanPath, title, desc, techNotes, photoLegend });
+  });
+
+  return docs;
 }
 
 function selectPerson(personId, options = { center: true, openSheet: true }) {
@@ -1362,6 +1719,8 @@ function selectPerson(personId, options = { center: true, openSheet: true }) {
   }
 
   const meta = BRANCH_META[person.branch] || BRANCH_META.gerlach;
+  const ed = extractPersonEditorialMeta(person);
+
   const genBadge = document.getElementById("sheetGenBadge");
   if (genBadge) {
     genBadge.textContent = person.genRoman;
@@ -1369,10 +1728,37 @@ function selectPerson(personId, options = { center: true, openSheet: true }) {
     genBadge.style.color = meta.badgeText;
   }
 
-  document.getElementById("sheetPlaceBadge").textContent = person.place || "";
-  document.getElementById("sheetName").textContent = person.name;
-  renderFormattedBiography(document.getElementById("sheetFacts"), person.facts);
+  const statusBadgeEl = document.getElementById("sheetStatusBadge");
+  if (statusBadgeEl) {
+    statusBadgeEl.textContent = ed.statusBadge.text;
+    statusBadgeEl.className = `text-[10px] font-bold px-2 py-0.5 rounded-md border flex-shrink-0 ${ed.statusBadge.cls}`;
+  }
 
+  const nameEl = document.getElementById("sheetName");
+  if (nameEl) nameEl.textContent = ed.cleanName;
+
+  const roleSubEl = document.getElementById("sheetRoleSub");
+  if (roleSubEl) roleSubEl.textContent = ed.heroSubtitle;
+
+  const datesEl = document.getElementById("sheetPassportDates");
+  if (datesEl) datesEl.textContent = ed.dateLabel;
+
+  const statusEl = document.getElementById("sheetPassportStatus");
+  if (statusEl) statusEl.textContent = ed.statusCell;
+
+  const placeEl = document.getElementById("sheetPassportPlace");
+  if (placeEl) placeEl.textContent = ed.cleanPlace;
+
+  const showMapBtn = document.getElementById("sheetShowOnMapBtn");
+  if (showMapBtn) {
+    if (person.mapLocId) {
+      showMapBtn.classList.remove("hidden");
+    } else {
+      showMapBtn.classList.add("hidden");
+    }
+  }
+
+  // Avatars
   const photoEl = document.getElementById("sheetPhoto");
   const secondPhotoEl = document.getElementById("sheetSecondPhoto");
   const fallbackEl = document.getElementById("sheetAvatarFallback");
@@ -1401,11 +1787,9 @@ function selectPerson(personId, options = { center: true, openSheet: true }) {
 
   const heroWrapEl = document.getElementById("sheetHeroWrap");
   if (heroWrapEl) {
-    if (person.secondPhoto) {
-      heroWrapEl.className = "flex flex-col sm:flex-row sm:items-center gap-2.5 sm:gap-3 pb-3 border-b border-slate-100";
-    } else {
-      heroWrapEl.className = "flex items-center gap-3 pb-3 border-b border-slate-100";
-    }
+    heroWrapEl.className = person.secondPhoto
+      ? "flex flex-col sm:flex-row sm:items-center gap-2.5 sm:gap-3"
+      : "flex items-center gap-3";
   }
 
   const scrollBodyEl = document.getElementById("personSheetScrollBody");
@@ -1413,18 +1797,78 @@ function selectPerson(personId, options = { center: true, openSheet: true }) {
     scrollBodyEl.scrollTop = 0;
   }
 
-  const showMapBtn = document.getElementById("sheetShowOnMapBtn");
-  if (showMapBtn) {
-    if (person.mapLocId) {
-      showMapBtn.classList.remove("hidden");
-      const locObj = MAP_LOCATIONS.find(l => l.id === person.mapLocId);
-      const shortLocTitle = locObj ? locObj.title.replace(/^[0-9а-я]+\.\s*/i, "") : person.place;
-      showMapBtn.innerHTML = `<span>🗺️ На карті: <strong>${escapeHtml(shortLocTitle)}</strong> →</span>`;
+  // 3. Horizontal 1-Row Document Filmstrip + Optional Detailed Descriptions List
+  const docs = collectPersonDocuments(person);
+  const docsStripBox = document.getElementById("sheetDocsStripBox");
+  const docsStrip = document.getElementById("sheetDocsStrip");
+  const docsDetailList = document.getElementById("sheetDocsDetailList");
+  const docsCountBadge = document.getElementById("sheetDocsCountBadge");
+  const toggleDocsDetailBtn = document.getElementById("sheetToggleDocsDetailBtn");
+
+  if (docsStripBox && docsStrip && docsDetailList) {
+    docsStrip.innerHTML = "";
+    docsDetailList.innerHTML = "";
+    docsDetailList.classList.add("hidden");
+
+    if (docs.length > 0) {
+      docsStripBox.classList.remove("hidden");
+      if (docsCountBadge) docsCountBadge.textContent = String(docs.length);
+      if (toggleDocsDetailBtn) {
+        toggleDocsDetailBtn.textContent = "Описи ▾";
+        toggleDocsDetailBtn.onclick = () => {
+          const isHidden = docsDetailList.classList.toggle("hidden");
+          toggleDocsDetailBtn.textContent = isHidden ? "Описи ▾" : "Згорнути ▴";
+        };
+      }
+
+      docs.forEach((doc, idx) => {
+        const openDocLb = () => openLightbox(doc.img, doc.title, person.genRoman, doc.desc || ed.heroSubtitle, doc.techNotes);
+        const hasGroup = doc.photoLegend && doc.photoLegend.length > 0;
+        const hasTech = Boolean(doc.techNotes);
+
+        // Compact filmstrip card
+        const thumbBtn = document.createElement("button");
+        thumbBtn.type = "button";
+        thumbBtn.className = "group w-[132px] flex-shrink-0 bg-white hover:bg-amber-50/50 rounded-xl border border-slate-200/90 hover:border-amber-400 p-1.5 text-left transition flex flex-col gap-1.5 shadow-sm";
+        thumbBtn.title = doc.title;
+        thumbBtn.innerHTML = `
+          <div class="relative w-full h-[76px] rounded-lg bg-slate-100 overflow-hidden border border-slate-100 flex items-center justify-center">
+            <img data-enc-src="${escapeHtml(doc.cleanPath)}" src="${TRANSPARENT_PIXEL}" alt="${escapeHtml(doc.title)}" class="w-full h-full object-cover group-hover:scale-105 transition duration-200" loading="lazy" />
+            <span class="absolute top-1 left-1 text-[9.5px] font-bold bg-slate-900/75 text-white px-1.5 py-0.2 rounded">${idx + 1}</span>
+            ${(hasGroup || hasTech) ? `<span class="absolute bottom-1 right-1 text-[9.5px] font-bold bg-amber-500/95 text-slate-950 px-1 py-0.2 rounded shadow-sm">${hasGroup ? `👥 ${doc.photoLegend.length}` : "🔬"}</span>` : ""}
+          </div>
+          <div class="text-[11px] font-semibold text-slate-800 leading-tight line-clamp-2">${escapeHtml(doc.title)}</div>
+        `;
+        thumbBtn.addEventListener("click", openDocLb);
+        docsStrip.appendChild(thumbBtn);
+
+        // Detailed caption card (shown when user toggles "Описи ▾")
+        const detailCard = document.createElement("div");
+        detailCard.className = "bg-white rounded-xl p-2.5 border border-slate-200/80 space-y-1.5";
+        detailCard.innerHTML = `
+          <div class="flex items-start justify-between gap-2">
+            <span class="text-xs font-semibold text-slate-800 leading-snug"><span class="text-slate-400 mr-1">#${idx + 1}</span>${escapeHtml(doc.title)}</span>
+            <button type="button" class="text-[11px] font-semibold text-amber-700 hover:text-amber-900 whitespace-nowrap flex-shrink-0">🔍 Збільшити</button>
+          </div>
+          ${doc.desc ? `<p class="text-[11.5px] text-slate-600 leading-relaxed">${sanitizeHtml(doc.desc)}</p>` : ""}
+          ${hasGroup ? `<div class="text-[11px] font-semibold text-amber-800 bg-amber-50/90 border border-amber-200/70 rounded-lg px-2 py-1 cursor-pointer">👥 Поіменний опис на груповому фото (${doc.photoLegend.length}) →</div>` : ""}
+          ${hasTech ? `<div class="pt-1.5 border-t border-slate-100 text-[11px] text-slate-600 leading-relaxed"><strong class="text-slate-700">🔬 Технічні деталі / зворот:</strong> ${sanitizeHtml(doc.techNotes)}</div>` : ""}
+        `;
+        detailCard.querySelector("button")?.addEventListener("click", (e) => { e.stopPropagation(); openDocLb(); });
+        detailCard.addEventListener("click", (e) => {
+          if (e.target.closest("a")) return;
+          openDocLb();
+        });
+        docsDetailList.appendChild(detailCard);
+      });
+
+      hydrateEncryptedImages(docsStrip);
     } else {
-      showMapBtn.classList.add("hidden");
+      docsStripBox.classList.add("hidden");
     }
   }
 
+  // 4. Structured Nuclear Family Rows (↑ Батьки / 💍 Шлюб / ↓ Діти / ↔ Рідні)
   const relatives = getConnectedRelatives(personId);
   const relBox = document.getElementById("sheetRelativesBox");
   const relList = document.getElementById("sheetRelativesList");
@@ -1432,116 +1876,59 @@ function selectPerson(personId, options = { center: true, openSheet: true }) {
     relList.innerHTML = "";
     if (relatives.length > 0) {
       relBox.classList.remove("hidden");
-      relatives.forEach(r => {
-        const chip = document.createElement("button");
-        chip.type = "button";
-        chip.className = "px-2.5 py-1 rounded-xl bg-slate-100 hover:bg-amber-50 hover:border-amber-300 border border-slate-200 text-xs text-slate-800 flex items-center gap-1.5 transition";
-        chip.innerHTML = `<span class="text-[10px] font-semibold text-slate-400">${escapeHtml(r.rel)}:</span> <span class="font-semibold">${escapeHtml(r.person.shortName)}</span>`;
-        chip.addEventListener("click", () => {
-          selectPerson(r.id, { center: true, openSheet: true });
+      const groupDefs = [
+        { key: "parents", label: "↑ Батьки" },
+        { key: "spouse", label: "💍 Шлюб" },
+        { key: "children", label: "↓ Діти" },
+        { key: "siblings", label: "↔ Рідні" }
+      ];
+      groupDefs.forEach(gDef => {
+        const items = relatives.filter(r => r.group === gDef.key);
+        if (!items.length) return;
+        const row = document.createElement("div");
+        row.className = "flex items-start gap-2";
+        const labelEl = document.createElement("span");
+        labelEl.className = "w-[64px] flex-shrink-0 text-[11px] font-semibold text-slate-400 pt-1";
+        labelEl.textContent = gDef.label;
+        row.appendChild(labelEl);
+
+        const chipsWrap = document.createElement("div");
+        chipsWrap.className = "flex flex-wrap gap-1 flex-1 min-w-0";
+        items.forEach(r => {
+          const chip = document.createElement("button");
+          chip.type = "button";
+          chip.title = `${r.rel}: ${r.person.name}`;
+          chip.className = "px-2 py-0.5 rounded-lg bg-white hover:bg-amber-50 hover:border-amber-300 border border-slate-200/90 text-xs font-semibold text-slate-800 flex items-center gap-1 transition shadow-sm";
+          chip.innerHTML = `<span>${escapeHtml(r.person.shortName)}</span>${r.isHyp ? '<span class="text-[10px] font-bold text-amber-700" title="Ймовірний зв\x27язок або переказ">~</span>' : ""}`;
+          chip.addEventListener("click", () => {
+            selectPerson(r.id, { center: true, openSheet: true });
+          });
+          chipsWrap.appendChild(chip);
         });
-        relList.appendChild(chip);
+        row.appendChild(chipsWrap);
+        relList.appendChild(row);
       });
     } else {
       relBox.classList.add("hidden");
     }
   }
 
-  const docBox = document.getElementById("sheetDocBox");
-  const docImg = document.getElementById("sheetDocImg");
-  const docTitleEl = document.getElementById("sheetDocTitle");
-  const docDescEl = document.getElementById("sheetDocDesc");
-  const docTechEl = document.getElementById("sheetDocTechBox");
-  const legendHint = document.getElementById("sheetPhotoLegendHint");
-  if (person.docImage) {
-    setEncryptedImgSrc(docImg, person.docImage);
-    docBox.classList.remove("hidden");
-    const metaForDoc = findPhotoDetails(person.docImage, person);
-    const resolvedTitle = person.docTitle || metaForDoc.title || "Оцифрований документ / знімок";
-    const resolvedDesc = person.docDesc || metaForDoc.desc || "";
-    const resolvedTech = person.docTechNotes || metaForDoc.techNotes || "";
+  // 5. 4-Level Hierarchical Biography
+  renderFormattedBiography(document.getElementById("sheetFacts"), person.facts, person);
 
-    if (docTitleEl) {
-      docTitleEl.textContent = resolvedTitle;
-    }
-    if (docDescEl) {
-      if (resolvedDesc) {
-        docDescEl.textContent = resolvedDesc;
-        docDescEl.classList.remove("hidden");
-      } else {
-        docDescEl.textContent = "";
-        docDescEl.classList.add("hidden");
-      }
-    }
-    if (legendHint) {
-      if (metaForDoc.photoLegend && metaForDoc.photoLegend.length > 0) {
-        legendHint.classList.remove("hidden");
-        legendHint.onclick = () => openLightbox(person.docImage, resolvedTitle, person.generation, resolvedDesc || person.facts);
-      } else {
-        legendHint.classList.add("hidden");
-      }
-    }
-    if (docTechEl) {
-      if (resolvedTech) {
-        docTechEl.innerHTML = `<strong class="text-slate-700">🔬 Технічні деталі / напис на звороті цього знімка:</strong> ${sanitizeHtml(resolvedTech)}`;
-        docTechEl.classList.remove("hidden");
-      } else {
-        docTechEl.innerHTML = "";
-        docTechEl.classList.add("hidden");
-      }
-    }
-  } else {
-    docBox.classList.add("hidden");
-    if (legendHint) legendHint.classList.add("hidden");
-    if (docDescEl) docDescEl.classList.add("hidden");
-    if (docTechEl) docTechEl.classList.add("hidden");
-  }
-
-  const extraBox = document.getElementById("sheetExtraDocsBox");
-  if (extraBox) {
-    extraBox.innerHTML = "";
-    const extras = person.extraDocs || [];
-    if (extras.length > 0) {
-      extraBox.classList.remove("hidden");
-      extras.forEach(ex => {
-        const exMeta = findPhotoDetails(ex.img, person);
-        const hasGroupLegend = exMeta.photoLegend && exMeta.photoLegend.length > 0;
-        const exTech = ex.techNotes !== undefined ? ex.techNotes : (exMeta.techNotes || "");
-        const cleanExImg = String(ex.img || "").split("?")[0];
-        const card = document.createElement("div");
-        card.className = "bg-slate-50 rounded-2xl p-3 border border-slate-200/80 space-y-2";
-        card.innerHTML = `
-          <div class="flex items-start justify-between gap-2">
-            <span class="text-xs font-semibold text-slate-800 leading-snug">${escapeHtml(ex.title)}</span>
-            <button type="button" class="text-[11px] font-semibold text-amber-700 hover:text-amber-900 whitespace-nowrap flex-shrink-0">🔍 На весь екран</button>
-          </div>
-          <img data-enc-src="${escapeHtml(cleanExImg)}" src="${TRANSPARENT_PIXEL}" alt="${escapeHtml(ex.title)}" class="w-full max-h-52 object-contain rounded-xl bg-white border border-slate-200/70 p-1 cursor-pointer hover:opacity-95 transition" />
-          <p class="text-[11.5px] text-slate-600 leading-relaxed">${sanitizeHtml(ex.desc || "")}</p>
-          ${hasGroupLegend ? `<div class="text-[11px] font-semibold text-amber-800 bg-amber-50/90 border border-amber-200/70 rounded-lg px-2.5 py-1 cursor-pointer">👥 Натисніть на фото, щоб побачити детальний опис хто де стоїть (${exMeta.photoLegend.length}) →</div>` : ""}
-          ${exTech ? `<div class="pt-2 border-t border-slate-200/80 text-[11px] text-slate-600 leading-relaxed"><strong class="text-slate-700">🔬 Технічні деталі / напис на звороті цього документа:</strong> ${sanitizeHtml(exTech)}</div>` : ""}
-        `;
-        const openEx = () => openLightbox(ex.img, ex.title, person.generation, ex.desc || person.facts);
-        card.querySelector("button")?.addEventListener("click", (e) => { e.stopPropagation(); openEx(); });
-        card.querySelector("img")?.addEventListener("click", (e) => { e.stopPropagation(); openEx(); });
-        card.addEventListener("click", (e) => {
-          if (e.target.closest("a")) return;
-          openEx();
-        });
-        extraBox.appendChild(card);
-      });
-      hydrateEncryptedImages(extraBox);
-    } else {
-      extraBox.classList.add("hidden");
-    }
-  }
-
+  // 6. Collapsible Research Clues & Open Archival Questions
   const cluesBox = document.getElementById("sheetCluesBox");
   const cluesList = document.getElementById("sheetCluesList");
+  const cluesSummaryLabel = document.getElementById("sheetCluesSummaryLabel");
   if (cluesBox && cluesList) {
     cluesList.innerHTML = "";
     const qs = person.questions || [];
     if (qs.length > 0) {
       cluesBox.classList.remove("hidden");
+      cluesBox.open = false;
+      if (cluesSummaryLabel) {
+        cluesSummaryLabel.textContent = `Архівні орієнтири та напрями пошуку (${qs.length})`;
+      }
       qs.forEach(q => {
         const li = document.createElement("li");
         li.textContent = q;
@@ -1565,7 +1952,7 @@ function openPersonSheet() {
   const backdrop = document.getElementById("personSheetBackdrop");
   if (!sheet) return;
 
-  sheet.classList.remove("translate-y-full", "md:translate-x-[450px]");
+  sheet.classList.remove("translate-y-full", "md:translate-x-[470px]");
   if (backdrop && window.innerWidth < 768) {
     backdrop.classList.remove("hidden");
     requestAnimationFrame(() => backdrop.classList.remove("opacity-0"));
@@ -1577,7 +1964,7 @@ function closePersonSheet() {
   const backdrop = document.getElementById("personSheetBackdrop");
   if (!sheet) return;
 
-  sheet.classList.add("translate-y-full", "md:translate-x-[450px]");
+  sheet.classList.add("translate-y-full", "md:translate-x-[470px]");
   if (backdrop) {
     backdrop.classList.add("opacity-0");
     setTimeout(() => backdrop.classList.add("hidden"), 200);
@@ -1985,7 +2372,7 @@ function renderArchiveGallery(categoryFilter = "all") {
   hydrateEncryptedImages(grid);
 }
 
-function openLightbox(imgSrc, title, badge, caption) {
+function openLightbox(imgSrc, title, badge, caption, explicitTechNotes = "") {
   const modal = document.getElementById("docLightboxModal");
   const imgEl = document.getElementById("lightboxImg");
   const captionEl = document.getElementById("lightboxCaption");
@@ -1997,14 +2384,14 @@ function openLightbox(imgSrc, title, badge, caption) {
   const rawBadge = details.badge || badge || "Архів";
   const shortBadge = rawBadge.includes("•") ? rawBadge.split("•")[0].trim() : rawBadge;
 
-  document.getElementById("lightboxTitle").textContent = details.title || title || "Архівний документ роду";
+  document.getElementById("lightboxTitle").textContent = title || details.title || "Архівний документ роду";
   document.getElementById("lightboxBadge").textContent = shortBadge;
 
   if (captionEl) {
     captionEl.classList.remove("hidden");
     const legendItems = details.photoLegend || [];
-    const techNotes = details.techNotes || "";
-    const mainDesc = details.desc || caption || "";
+    const techNotes = explicitTechNotes || details.techNotes || "";
+    const mainDesc = caption || details.desc || "";
 
     let html = "";
     if (legendItems.length > 0) {
@@ -2485,29 +2872,24 @@ window.addEventListener("DOMContentLoaded", async () => {
     if (!p || !p.mapLocId) return;
     closePersonSheet();
     switchTab("map");
-    initOrUpdateMap("all", { focusRegion: p.mapLocId === "loc_sydney" ? "all" : "europe" });
+    const needsWide = p.mapLocId === "loc_sydney" || p.mapLocId === "loc_semipalatinsk";
+    initOrUpdateMap("all", { focusRegion: needsWide ? "all" : "europe" });
     focusMapOnLocation(p.mapLocId);
   });
 
-  // Open Lightbox from Person Sheet
-  const openLbFromSheet = () => {
-    const p = PEOPLE_DATA[currentPersonId];
-    if (p && p.docImage) {
-      openLightbox(p.docImage, p.name, p.generation, p.facts);
-    }
-  };
-  document.getElementById("sheetDocImg")?.addEventListener("click", openLbFromSheet);
-  document.getElementById("sheetOpenLightboxBtn")?.addEventListener("click", openLbFromSheet);
+  // Open Lightbox from Person Sheet Avatars
   document.getElementById("sheetPhoto")?.addEventListener("click", () => {
     const p = PEOPLE_DATA[currentPersonId];
     if (p && p.photo) {
-      openLightbox(p.photo, p.name, p.generation, p.facts);
+      const ed = extractPersonEditorialMeta(p);
+      openLightbox(p.photo, ed.cleanName, p.genRoman, ed.heroSubtitle);
     }
   });
   document.getElementById("sheetSecondPhoto")?.addEventListener("click", () => {
     const p = PEOPLE_DATA[currentPersonId];
     if (p && p.secondPhoto) {
-      openLightbox(p.secondPhoto, p.name, p.generation, p.facts);
+      const ed = extractPersonEditorialMeta(p);
+      openLightbox(p.secondPhoto, ed.cleanName, p.genRoman, ed.heroSubtitle);
     }
   });
 
