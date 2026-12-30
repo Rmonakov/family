@@ -12,6 +12,7 @@ let treeLayoutAnimFrame = null;
 let currentEraFilter = "all";
 let currentMapBranch = "all";
 let showMigrationRoutes = true;
+let showLivingFullDates = false;
 
 let d3ZoomBehavior = null;
 let d3SvgSelection = null;
@@ -38,21 +39,17 @@ function escapeHtml(val) {
 }
 
 function linkifySafeHtml(escapedHtml) {
-  // 1. Convert explicit Markdown-style [Label](https://...) links safely
-  let out = escapedHtml.replace(
-    /\[([^\[\]]{1,120})\]\((https:\/\/[^\s)<>"']+)\)/g,
-    (_, label, url) => `<a href="${url}" target="_blank" rel="noopener noreferrer" class="source-ext-link">${label} ↗</a>`
-  );
-  // 2. Convert any remaining bare https:// URLs not already inside href="..."
-  out = out.replace(
-    /(^|[\s(—–•·])(https:\/\/[^\s)<>"']+)/g,
-    (match, prefix, rawUrl) => {
+  return String(escapedHtml ?? "").replace(
+    /\[([^\[\]]{1,140})\]\((https:\/\/[^\s)<>"']+)\)|(^|[\s(—–•·])(https:\/\/[^\s)<>"']+)/g,
+    (match, mdLabel, mdUrl, prefix, rawUrl) => {
+      if (mdUrl) {
+        return `<a href="${mdUrl}" target="_blank" rel="noopener noreferrer" referrerpolicy="no-referrer" class="source-ext-link">${mdLabel} ↗</a>`;
+      }
       const cleanUrl = rawUrl.replace(/[.,;:!?]+$/, "");
       const trail = rawUrl.slice(cleanUrl.length);
-      return `${prefix}<a href="${cleanUrl}" target="_blank" rel="noopener noreferrer" class="source-ext-link">${cleanUrl} ↗</a>${trail}`;
+      return `${prefix}<a href="${cleanUrl}" target="_blank" rel="noopener noreferrer" referrerpolicy="no-referrer" class="source-ext-link">${cleanUrl} ↗</a>${trail}`;
     }
   );
-  return out;
 }
 
 function sanitizeHtml(val) {
@@ -70,8 +67,44 @@ function sanitizeHtml(val) {
   return linkifySafeHtml(formatted);
 }
 
+function sanitizeCssColor(val, fallback = "#64748b") {
+  const s = String(val ?? "").trim();
+  if (/^#[0-9a-fA-F]{3,8}$/.test(s)) return s;
+  if (/^rgba?\(\s*\d{1,3}\s*,\s*\d{1,3}\s*,\s*\d{1,3}(?:\s*,\s*(?:0|1|0?\.\d+))?\s*\)$/.test(s)) return s;
+  return fallback;
+}
+
+function maskLivingDatesInText(text, person) {
+  const raw = String(text ?? "");
+  if (!person || !person.isLiving || showLivingFullDates) return raw;
+  return raw.replace(/\b(\d{1,2})\.(\d{2})\.(19\d{2}|20\d{2})\b/g, "$3");
+}
+
 // ==================== ENCRYPTED MEDIA ASSET LOADER (AES-256-GCM BLOB CACHE) ====================
 const TRANSPARENT_PIXEL = "data:image/gif;base64,R0lGODlhAQABAIAAAAAAAP///yH5BAEAAAAALAAAAAABAAEAAAIBRAA7";
+const ARCHIVE_BUNDLE_AAD = "family-archive-v4:bundle";
+const ARCHIVE_BUNDLE_KEY_INFO = "family-archive-v4:bundle-key";
+const ARCHIVE_MEDIA_KEY_INFO = "family-archive-v4:media-key";
+const ALLOWED_BUNDLE_KEYS = [
+  "BRANCH_META",
+  "PEOPLE_DATA",
+  "TREE_CONNECTIONS",
+  "COUPLE_LINKS",
+  "TIMELINE_EVENTS",
+  "ARCHIVE_GALLERY_ITEMS",
+  "MAP_LOCATIONS",
+  "MIGRATION_ROUTES",
+  "ORAL_LEGEND_STEPS",
+  "ARCHIVE_CANDIDATES",
+  "RESEARCH_DIRECTIONS",
+  "GENERATION_BANDS",
+  "PORTAL_UI_TEXTS",
+  "ASSET_MANIFEST"
+];
+
+function getAssetAadBytes(binRelPath) {
+  return new TextEncoder().encode("family-archive-v4:asset:" + binRelPath);
+}
 
 function base64ToBytes(b64) {
   const bin = atob(b64);
@@ -104,12 +137,17 @@ async function resolveEncryptedAssetUrl(rawPath) {
       if (!resp.ok) throw new Error(`HTTP ${resp.status}`);
       const cipherBuffer = await resp.arrayBuffer();
       const ivBytes = base64ToBytes(entry.iv);
+      const additionalData = getAssetAadBytes(entry.bin);
       const plainBuffer = await window.crypto.subtle.decrypt(
-        { name: "AES-GCM", iv: ivBytes },
+        { name: "AES-GCM", iv: ivBytes, additionalData },
         activeCryptoKey,
         cipherBuffer
       );
-      const blob = new Blob([plainBuffer], { type: entry.mime || "image/jpeg" });
+      if (plainBuffer.byteLength < 4) throw new Error("Invalid padded asset");
+      const realLen = new DataView(plainBuffer).getUint32(0, false);
+      if (realLen <= 0 || realLen > plainBuffer.byteLength - 4) throw new Error("Invalid asset length header");
+      const unpadded = plainBuffer.slice(4, 4 + realLen);
+      const blob = new Blob([unpadded], { type: entry.mime || "image/jpeg" });
       const blobUrl = URL.createObjectURL(blob);
       decryptedBlobUrlCache.set(cleanPath, blobUrl);
       return blobUrl;
@@ -417,9 +455,9 @@ function updateGenerationLabelsPosition(transform) {
 
 function isPersonMatchingFilter(person, filter) {
   if (filter === "all") return true;
-  if (filter === "direct") return Boolean(person.isDirectGerlach);
+  if (filter === "direct") return Boolean(person.isDirectLine);
   if (person.branch === "root") return true;
-  if (filter === "rudenko" && person.id === "irina_rudenko") return true;
+  if (filter === "branch_2" && Boolean(person.alsoMatchesBranch2)) return true;
   return person.branch === filter;
 }
 
@@ -647,7 +685,7 @@ function renderTreeGraph(renderOpts = null) {
   );
 
   const drawCurve = ({ targetId, getX1, y1, getX2, y2, branch, isDirect, isStep, dimmed }) => {
-    const meta = BRANCH_META[branch] || BRANCH_META.gerlach;
+    const meta = BRANCH_META[branch] || BRANCH_META.branch_1;
     const x1 = getX1(xMap);
     const x2 = getX2(xMap);
     const midY = y1 + (y2 - y1) * 0.5;
@@ -656,7 +694,7 @@ function renderTreeGraph(renderOpts = null) {
     const path = document.createElementNS("http://www.w3.org/2000/svg", "path");
     path.setAttribute("d", pathData);
     path.setAttribute("fill", "none");
-    path.setAttribute("stroke", meta.color);
+    path.setAttribute("stroke", sanitizeCssColor(meta.color));
 
     const isHighlightedDirect = isDirect && (currentBranchFilter === "direct" || currentBranchFilter === "all");
     const baseOpacity = dimmed ? 0.12 : (isStep ? 0.55 : 0.82);
@@ -694,7 +732,7 @@ function renderTreeGraph(renderOpts = null) {
           y1: (pLeft.y + pMid.y) / 2 + 12,
           getX2: (m) => getPersonX(target, m),
           y2,
-          branch: conns[0].branch || "gerlach",
+          branch: conns[0].branch || "branch_1",
           isDirect: false,
           isStep: true,
           dimmed: dimmedLeft
@@ -709,7 +747,7 @@ function renderTreeGraph(renderOpts = null) {
           y1: (pMid.y + pRight.y) / 2 + 12,
           getX2: (m) => getPersonX(target, m),
           y2,
-          branch: conns[0].branch || "gerlach",
+          branch: conns[0].branch || "branch_1",
           isDirect: false,
           isStep: true,
           dimmed: dimmedRight
@@ -776,7 +814,7 @@ function renderTreeGraph(renderOpts = null) {
     const matchB = isPersonMatchingFilter(pB, currentBranchFilter);
     const anyMatch = matchA || matchB;
 
-    const defaultMeta = BRANCH_META[cLink.branch] || BRANCH_META.gerlach;
+    const defaultMeta = BRANCH_META[cLink.branch] || BRANCH_META.branch_1;
     const activeMeta = (currentBranchFilter !== "all" && currentBranchFilter !== "direct" && BRANCH_META[currentBranchFilter])
       ? BRANCH_META[currentBranchFilter]
       : defaultMeta;
@@ -793,7 +831,7 @@ function renderTreeGraph(renderOpts = null) {
     lineA.setAttribute("y1", String(pA.y));
     lineA.setAttribute("x2", String(midX));
     lineA.setAttribute("y2", String(midY));
-    lineA.setAttribute("stroke", (matchA && !matchB) ? activeMeta.border : defaultMeta.border);
+    lineA.setAttribute("stroke", sanitizeCssColor((matchA && !matchB) ? activeMeta.border : defaultMeta.border));
     lineA.setAttribute("stroke-width", "2.5");
     lineA.setAttribute("stroke-opacity", matchA ? "1" : "0.12");
     lineA.setAttribute("stroke-dasharray", cLink.badge === "✦" ? "5 4" : "none");
@@ -804,7 +842,7 @@ function renderTreeGraph(renderOpts = null) {
     lineB.setAttribute("y1", String(midY));
     lineB.setAttribute("x2", String(xB));
     lineB.setAttribute("y2", String(pB.y));
-    lineB.setAttribute("stroke", (matchB && !matchA) ? activeMeta.border : defaultMeta.border);
+    lineB.setAttribute("stroke", sanitizeCssColor((matchB && !matchA) ? activeMeta.border : defaultMeta.border));
     lineB.setAttribute("stroke-width", "2.5");
     lineB.setAttribute("stroke-opacity", matchB ? "1" : "0.12");
     lineB.setAttribute("stroke-dasharray", cLink.badge === "✦" ? "5 4" : "none");
@@ -864,7 +902,7 @@ function renderTreeGraph(renderOpts = null) {
       circle.setAttribute("cy", "0");
       circle.setAttribute("r", "12");
       circle.setAttribute("fill", "#ffffff");
-      circle.setAttribute("stroke", (matchA !== matchB) ? activeMeta.border : defaultMeta.border);
+      circle.setAttribute("stroke", sanitizeCssColor((matchA !== matchB) ? activeMeta.border : defaultMeta.border));
       circle.setAttribute("stroke-width", "2");
       badgeGroup.appendChild(circle);
 
@@ -927,10 +965,10 @@ function renderTreeGraph(renderOpts = null) {
   // 4. Render Crisp HTML Person Cards
   Object.values(PEOPLE_DATA).forEach(person => {
     if (!isNodeVisibleOnTree(person, visSet)) return;
-    const effectiveBranch = (currentBranchFilter === "rudenko" && person.id === "irina_rudenko")
-      ? "rudenko"
+    const effectiveBranch = (currentBranchFilter === "branch_2" && Boolean(person.alsoMatchesBranch2))
+      ? "branch_2"
       : person.branch;
-    const meta = BRANCH_META[effectiveBranch] || BRANCH_META.gerlach;
+    const meta = BRANCH_META[effectiveBranch] || BRANCH_META.branch_1;
     const matched = isPersonMatchingFilter(person, currentBranchFilter);
     const isSelected = currentPersonId === person.id;
 
@@ -945,7 +983,7 @@ function renderTreeGraph(renderOpts = null) {
     card.style.left = `${getPersonX(person, xMap) - CARD_WIDTH / 2}px`;
     card.style.top = `${person.y - CARD_HEIGHT / 2}px`;
     card.style.height = `${CARD_HEIGHT}px`;
-    card.style.borderColor = isSelected ? "#d97706" : meta.border;
+    card.style.borderColor = isSelected ? "#d97706" : sanitizeCssColor(meta.border);
 
     if (person.branch === "root") {
       card.style.backgroundColor = "#0f172a";
@@ -955,11 +993,14 @@ function renderTreeGraph(renderOpts = null) {
       card.style.backgroundColor = "#fffdf5";
     }
 
-    const initial = escapeHtml((person.shortName || person.name || "Р").trim().charAt(0));
+    const displayShortName = maskLivingDatesInText(person.shortName, person);
+    const displayFullName = maskLivingDatesInText(person.name, person);
+    const displayRole = maskLivingDatesInText(person.role, person);
+    const initial = escapeHtml((displayShortName || displayFullName || "Р").trim().charAt(0));
     const cleanPhoto = person.photo ? String(person.photo).split("?")[0] : "";
     const avatarHtml = cleanPhoto
-      ? `<img data-enc-src="${escapeHtml(cleanPhoto)}" src="${TRANSPARENT_PIXEL}" alt="${escapeHtml(person.shortName)}" class="w-12 h-14 object-cover object-center rounded-xl border border-slate-200 flex-shrink-0 bg-slate-100" loading="lazy" />`
-      : `<div class="w-11 h-12 rounded-xl flex items-center justify-center font-serif-editorial font-bold text-base flex-shrink-0 border" style="background-color: ${escapeHtml(meta.bgLight)}; color: ${escapeHtml(meta.badgeText)}; border-color: ${escapeHtml(meta.border)}">${initial}</div>`;
+      ? `<img data-enc-src="${escapeHtml(cleanPhoto)}" src="${TRANSPARENT_PIXEL}" alt="${escapeHtml(displayShortName)}" class="w-12 h-14 object-cover object-center rounded-xl border border-slate-200 flex-shrink-0 bg-slate-100" loading="lazy" />`
+      : `<div class="w-11 h-12 rounded-xl flex items-center justify-center font-serif-editorial font-bold text-base flex-shrink-0 border" style="background-color: ${sanitizeCssColor(meta.bgLight)}; color: ${sanitizeCssColor(meta.badgeText)}; border-color: ${sanitizeCssColor(meta.border)}">${initial}</div>`;
 
     const isRoot = person.branch === "root";
     const nameColorClass = isRoot ? "text-white" : "text-slate-900";
@@ -970,7 +1011,7 @@ function renderTreeGraph(renderOpts = null) {
       <div class="min-w-0 flex-1">
         <div class="flex items-center justify-between gap-1">
           <div class="flex items-center gap-1 min-w-0">
-            <span class="text-[9px] font-bold uppercase tracking-wider px-1.5 py-0.5 rounded whitespace-nowrap" style="background-color: ${escapeHtml(meta.badgeBg)}; color: ${escapeHtml(meta.badgeText)}">
+            <span class="text-[9px] font-bold uppercase tracking-wider px-1.5 py-0.5 rounded whitespace-nowrap" style="background-color: ${sanitizeCssColor(meta.badgeBg)}; color: ${sanitizeCssColor(meta.badgeText)}">
               ${escapeHtml(person.genRoman.replace(" покоління", " пок."))}
             </span>
             ${person.isHypothesis ? '<span class="text-[8.5px] font-bold px-1.5 py-0.5 rounded bg-amber-100 text-amber-800 border border-amber-300/80 whitespace-nowrap" title="Ймовірно, не підтверджено">~ ймовірно</span>' : ''}
@@ -980,11 +1021,11 @@ function renderTreeGraph(renderOpts = null) {
             ${person.docImage ? '<span title="Є оцифрований документ">📜</span>' : ''}
           </div>
         </div>
-        <div class="text-xs font-bold ${nameColorClass} leading-tight truncate mt-1" title="${escapeHtml(person.name)}">
-          ${escapeHtml(person.shortName)}
+        <div class="text-xs font-bold ${nameColorClass} leading-tight truncate mt-1" title="${escapeHtml(displayFullName)}">
+          ${escapeHtml(displayShortName)}
         </div>
         <div class="text-[10.5px] ${subColorClass} leading-tight truncate mt-0.5">
-          ${escapeHtml(person.role)}
+          ${escapeHtml(displayRole)}
         </div>
       </div>
     `;
@@ -1307,7 +1348,7 @@ function extractPersonEditorialMeta(person) {
     [/дворянин,\s*касир/i, "Дворянин • касир ст.", `${roleStr} ${ownNameHead}`],
     [/дворянин/i, "Дворянський стан", roleStr],
     [/бригадир шевців/i, "Майстер-шевець", facts],
-    [/евакуювалася[^.]{0,40}взуттєвою|Семипалатинськ/i, "Евакуація 1941 • Київ", roleStr],
+    [/евакуювалася[^.]{0,40}взуттєвою/i, "Евакуація 1941", roleStr],
     [/токарна майстерня|токар(?:\s|$|[,.])/i, "Токар • майстерня", facts],
     [/політехнікум зв|електрозв|інженер[^.]{0,20}зв/i, "Бухгалтер • інженер зв'язку", facts],
     [/танко-технічн/i, "Офіцер • інженер", facts],
@@ -1347,12 +1388,12 @@ function extractPersonEditorialMeta(person) {
     .trim() || String(person.place || "—");
 
   return {
-    cleanName,
-    heroSubtitle: subBits.join(" • "),
+    cleanName: maskLivingDatesInText(cleanName, person),
+    heroSubtitle: maskLivingDatesInText(subBits.join(" • "), person),
     statusBadge,
-    dateLabel,
-    statusCell,
-    cleanPlace
+    dateLabel: maskLivingDatesInText(dateLabel, person),
+    statusCell: maskLivingDatesInText(statusCell, person),
+    cleanPlace: maskLivingDatesInText(cleanPlace, person)
   };
 }
 
@@ -1458,10 +1499,10 @@ function extractMilestoneYearBadge(blockText) {
 function renderFormattedBiography(container, rawFacts, person = null) {
   if (!container) return;
   container.innerHTML = "";
-  const text = String(rawFacts || "").trim();
+  const text = maskLivingDatesInText(rawFacts, person).trim();
   if (!text) return;
 
-  const meta = BRANCH_META[person?.branch] || BRANCH_META.gerlach;
+  const meta = BRANCH_META[person?.branch] || BRANCH_META.branch_1;
   const rawBlocks = text.split(/\n\s*\n+/).map(b => b.trim()).filter(Boolean);
 
   const narrativeBlocks = [];
@@ -1562,7 +1603,7 @@ function renderFormattedBiography(container, rawFacts, person = null) {
     const lead = narrativeBlocks[0];
     const leadEl = document.createElement("div");
     leadEl.className = "rounded-xl bg-slate-50/95 border border-slate-200/80 border-l-[3.5px] px-3.5 py-2.5 text-[13.5px] text-slate-900 leading-relaxed";
-    leadEl.style.borderLeftColor = meta.color;
+    leadEl.style.borderLeftColor = sanitizeCssColor(meta.color);
     leadEl.innerHTML = formatBioLeadIn(lead.text);
     container.appendChild(leadEl);
   }
@@ -1582,7 +1623,7 @@ function renderFormattedBiography(container, rawFacts, person = null) {
       const item = document.createElement("div");
       item.className = "relative leading-relaxed text-[13.2px] text-slate-700";
       item.innerHTML = `
-        <span class="absolute -left-[19.5px] top-1.5 w-2.5 h-2.5 rounded-full border-2 border-white shadow-sm" style="background-color: ${escapeHtml(meta.color)}"></span>
+        <span class="absolute -left-[19.5px] top-1.5 w-2.5 h-2.5 rounded-full border-2 border-white shadow-sm" style="background-color: ${sanitizeCssColor(meta.color)}"></span>
         <span class="inline-block font-mono text-[10.5px] font-bold px-1.5 py-0.5 rounded-md bg-slate-100 text-slate-800 border border-slate-200/90 mr-1.5 align-baseline">${escapeHtml(yearBadge)}</span>${formatBioLeadIn(block.text)}
       `;
       activeRail.appendChild(item);
@@ -1703,13 +1744,13 @@ function selectPerson(personId, options = { center: true, openSheet: true }) {
   document.querySelectorAll("[data-person-node]").forEach(el => {
     const id = el.getAttribute("data-person-node");
     const p = PEOPLE_DATA[id];
-    const meta = BRANCH_META[p?.branch] || BRANCH_META.gerlach;
+    const meta = BRANCH_META[p?.branch] || BRANCH_META.branch_1;
     if (id === personId) {
       el.classList.add("tree-node-selected");
       el.style.borderColor = "#d97706";
     } else {
       el.classList.remove("tree-node-selected");
-      el.style.borderColor = meta.border;
+      el.style.borderColor = sanitizeCssColor(meta.border);
     }
   });
 
@@ -1718,14 +1759,14 @@ function selectPerson(personId, options = { center: true, openSheet: true }) {
     quickSelect.value = personId;
   }
 
-  const meta = BRANCH_META[person.branch] || BRANCH_META.gerlach;
+  const meta = BRANCH_META[person.branch] || BRANCH_META.branch_1;
   const ed = extractPersonEditorialMeta(person);
 
   const genBadge = document.getElementById("sheetGenBadge");
   if (genBadge) {
     genBadge.textContent = person.genRoman;
-    genBadge.style.backgroundColor = meta.badgeBg;
-    genBadge.style.color = meta.badgeText;
+    genBadge.style.backgroundColor = sanitizeCssColor(meta.badgeBg);
+    genBadge.style.color = sanitizeCssColor(meta.badgeText);
   }
 
   const statusBadgeEl = document.getElementById("sheetStatusBadge");
@@ -1740,8 +1781,26 @@ function selectPerson(personId, options = { center: true, openSheet: true }) {
   const roleSubEl = document.getElementById("sheetRoleSub");
   if (roleSubEl) roleSubEl.textContent = ed.heroSubtitle;
 
+  const existingToggleBtn = document.getElementById("sheetToggleLivingDateBtn");
+  if (existingToggleBtn) existingToggleBtn.remove();
   const datesEl = document.getElementById("sheetPassportDates");
-  if (datesEl) datesEl.textContent = ed.dateLabel;
+  if (datesEl) {
+    datesEl.textContent = ed.dateLabel;
+    if (person.isLiving && datesEl.parentElement) {
+      const toggleBtn = document.createElement("button");
+      toggleBtn.type = "button";
+      toggleBtn.id = "sheetToggleLivingDateBtn";
+      toggleBtn.className = "mt-1 inline-flex items-center gap-1 text-[10px] font-semibold text-amber-700 hover:text-amber-900 bg-amber-50 hover:bg-amber-100 border border-amber-200/80 rounded-md px-1.5 py-0.5 transition";
+      toggleBtn.textContent = showLivingFullDates ? "🙈 Сховати день" : "👁 Повна дата";
+      toggleBtn.addEventListener("click", (e) => {
+        e.stopPropagation();
+        showLivingFullDates = !showLivingFullDates;
+        renderTreeGraph();
+        selectPerson(personId, { center: false, openSheet: false });
+      });
+      datesEl.insertAdjacentElement("afterend", toggleBtn);
+    }
+  }
 
   const statusEl = document.getElementById("sheetPassportStatus");
   if (statusEl) statusEl.textContent = ed.statusCell;
@@ -1764,21 +1823,21 @@ function selectPerson(personId, options = { center: true, openSheet: true }) {
   const fallbackEl = document.getElementById("sheetAvatarFallback");
   if (person.photo) {
     setEncryptedImgSrc(photoEl, person.photo);
-    photoEl.alt = person.shortName;
+    photoEl.alt = maskLivingDatesInText(person.shortName, person);
     photoEl.classList.remove("hidden");
     fallbackEl.classList.add("hidden");
   } else {
     photoEl.classList.add("hidden");
     fallbackEl.classList.remove("hidden");
     fallbackEl.textContent = (person.shortName || "Р").charAt(0);
-    fallbackEl.style.backgroundColor = meta.bgLight;
-    fallbackEl.style.color = meta.badgeText;
-    fallbackEl.style.borderColor = meta.border;
+    fallbackEl.style.backgroundColor = sanitizeCssColor(meta.bgLight);
+    fallbackEl.style.color = sanitizeCssColor(meta.badgeText);
+    fallbackEl.style.borderColor = sanitizeCssColor(meta.border);
   }
   if (secondPhotoEl) {
     if (person.secondPhoto) {
       setEncryptedImgSrc(secondPhotoEl, person.secondPhoto);
-      secondPhotoEl.alt = person.shortName;
+      secondPhotoEl.alt = maskLivingDatesInText(person.shortName, person);
       secondPhotoEl.classList.remove("hidden");
     } else {
       secondPhotoEl.classList.add("hidden");
@@ -1897,9 +1956,9 @@ function selectPerson(personId, options = { center: true, openSheet: true }) {
         items.forEach(r => {
           const chip = document.createElement("button");
           chip.type = "button";
-          chip.title = `${r.rel}: ${r.person.name}`;
+          chip.title = `${r.rel}: ${maskLivingDatesInText(r.person.name, r.person)}`;
           chip.className = "px-2 py-0.5 rounded-lg bg-white hover:bg-amber-50 hover:border-amber-300 border border-slate-200/90 text-xs font-semibold text-slate-800 flex items-center gap-1 transition shadow-sm";
-          chip.innerHTML = `<span>${escapeHtml(r.person.shortName)}</span>${r.isHyp ? '<span class="text-[10px] font-bold text-amber-700" title="Ймовірний зв\x27язок або переказ">~</span>' : ""}`;
+          chip.innerHTML = `<span>${escapeHtml(maskLivingDatesInText(r.person.shortName, r.person))}</span>${r.isHyp ? '<span class="text-[10px] font-bold text-amber-700" title="Ймовірний зв\x27язок або переказ">~</span>' : ""}`;
           chip.addEventListener("click", () => {
             selectPerson(r.id, { center: true, openSheet: true });
           });
@@ -1931,7 +1990,7 @@ function selectPerson(personId, options = { center: true, openSheet: true }) {
       }
       qs.forEach(q => {
         const li = document.createElement("li");
-        li.textContent = q;
+        li.textContent = maskLivingDatesInText(q, person);
         cluesList.appendChild(li);
       });
     } else {
@@ -1981,18 +2040,18 @@ function renderTimeline(eraFilter = "all") {
   const events = TIMELINE_EVENTS.filter(ev => eraFilter === "all" || ev.era === eraFilter);
 
   events.forEach(ev => {
-    const meta = BRANCH_META[ev.branch] || BRANCH_META.gerlach;
+    const meta = BRANCH_META[ev.branch] || BRANCH_META.branch_1;
     const item = document.createElement("div");
     item.className = "relative group";
     const cleanEvImg = ev.img ? String(ev.img).split("?")[0] : "";
 
     item.innerHTML = `
-      <div class="absolute -left-[31px] sm:-left-[39px] top-1.5 w-4 h-4 rounded-full border-2 border-white shadow-sm" style="background-color: ${escapeHtml(meta.color)}"></div>
+      <div class="absolute -left-[31px] sm:-left-[39px] top-1.5 w-4 h-4 rounded-full border-2 border-white shadow-sm" style="background-color: ${sanitizeCssColor(meta.color)}"></div>
 
       <div class="bg-slate-50/80 hover:bg-white rounded-2xl p-4 sm:p-5 border border-slate-200/80 hover:border-slate-300 shadow-sm transition flex flex-col sm:flex-row gap-4 justify-between">
         <div class="space-y-1.5 flex-1">
           <div class="flex flex-wrap items-center gap-2">
-            <span class="text-xs font-bold px-2.5 py-0.5 rounded-lg" style="background-color: ${escapeHtml(meta.badgeBg)}; color: ${escapeHtml(meta.badgeText)}">
+            <span class="text-xs font-bold px-2.5 py-0.5 rounded-lg" style="background-color: ${sanitizeCssColor(meta.badgeBg)}; color: ${sanitizeCssColor(meta.badgeText)}">
               ${escapeHtml(ev.year)}
             </span>
             <span class="text-xs font-medium text-slate-500 flex items-center gap-1">
@@ -2123,7 +2182,7 @@ function initOrUpdateMap(branchFilter = "all", options = { focusRegion: "europe"
 
   const filtered = MAP_LOCATIONS.filter(loc => {
     if (branchFilter === "all") return true;
-    if (branchFilter === "kyiv") return Boolean(loc.isKyiv);
+    if (branchFilter === "city_focus") return Boolean(loc.isCityDetail);
     return loc.branch === branchFilter;
   });
 
@@ -2134,10 +2193,10 @@ function initOrUpdateMap(branchFilter = "all", options = { focusRegion: "europe"
     leafletRouteLines = [];
   }
 
-  if (leafletMap && typeof L !== "undefined" && showMigrationRoutes && branchFilter !== "kyiv") {
+  if (leafletMap && typeof L !== "undefined" && showMigrationRoutes && branchFilter !== "city_focus") {
     MIGRATION_ROUTES.filter(r => branchFilter === "all" || r.branch === branchFilter).forEach(route => {
       const poly = L.polyline(route.points, {
-        color: route.color,
+        color: sanitizeCssColor(route.color),
         weight: 3.5,
         opacity: 0.82,
         dashArray: "8, 6"
@@ -2148,22 +2207,23 @@ function initOrUpdateMap(branchFilter = "all", options = { focusRegion: "europe"
   }
 
   const boundsEurope = [];
-  const boundsKyiv = [];
+  const boundsCity = [];
   const boundsAll = [];
 
   filtered.forEach(loc => {
     boundsAll.push(loc.coords);
-    if (loc.isKyiv) {
-      boundsKyiv.push(loc.coords);
+    if (loc.isCityDetail) {
+      boundsCity.push(loc.coords);
     }
     if (!loc.isAustralia && !loc.isDistantEast) {
       boundsEurope.push(loc.coords);
     }
 
     if (leafletMap && typeof L !== "undefined") {
+      const safeLocColor = sanitizeCssColor(loc.color);
       const marker = L.circleMarker(loc.coords, {
         radius: 9,
-        fillColor: loc.color,
+        fillColor: safeLocColor,
         color: "#ffffff",
         weight: 2.5,
         opacity: 1,
@@ -2172,7 +2232,7 @@ function initOrUpdateMap(branchFilter = "all", options = { focusRegion: "europe"
 
       const popupHtml = `
         <div class="family-map-popup">
-          <div style="font-size:10px;font-weight:700;text-transform:uppercase;color:${escapeHtml(loc.color)};line-height:1.3;">${escapeHtml(loc.badge)} • ${escapeHtml(loc.period)}</div>
+          <div style="font-size:10px;font-weight:700;text-transform:uppercase;color:${safeLocColor};line-height:1.3;">${escapeHtml(loc.badge)} • ${escapeHtml(loc.period)}</div>
           <div style="font-size:12.5px;font-weight:700;color:#0f172a;margin-top:3px;line-height:1.3;">${escapeHtml(loc.title)}</div>
           <p style="font-size:11.5px;color:#475569;margin:5px 0 0;line-height:1.45;">${sanitizeHtml(loc.desc)}</p>
         </div>
@@ -2186,7 +2246,7 @@ function initOrUpdateMap(branchFilter = "all", options = { focusRegion: "europe"
     card.className = "p-3.5 rounded-2xl border border-slate-200/80 bg-slate-50/70 hover:bg-white hover:border-amber-400 cursor-pointer transition shadow-sm";
     card.innerHTML = `
       <div class="flex items-center justify-between gap-2">
-        <span class="text-[10.5px] font-bold px-2 py-0.5 rounded-md text-white" style="background-color: ${escapeHtml(loc.color)}">${escapeHtml(loc.badge)}</span>
+        <span class="text-[10.5px] font-bold px-2 py-0.5 rounded-md text-white" style="background-color: ${sanitizeCssColor(loc.color)}">${escapeHtml(loc.badge)}</span>
         <span class="text-[11px] font-semibold text-slate-400">${escapeHtml(loc.period)}</span>
       </div>
       <h4 class="font-bold text-xs sm:text-sm text-slate-900 mt-1.5">${escapeHtml(loc.title)}</h4>
@@ -2223,14 +2283,14 @@ function initOrUpdateMap(branchFilter = "all", options = { focusRegion: "europe"
   if (leafletMap) {
     setTimeout(() => {
       leafletMap.invalidateSize();
-      const isKyivFocus = options.focusRegion === "kyiv" || branchFilter === "kyiv";
-      const targetBounds = isKyivFocus && boundsKyiv.length > 0
-        ? boundsKyiv
+      const isCityFocus = options.focusRegion === "city_focus" || branchFilter === "city_focus";
+      const targetBounds = isCityFocus && boundsCity.length > 0
+        ? boundsCity
         : ((options.focusRegion === "europe" && boundsEurope.length > 0) ? boundsEurope : boundsAll);
       if (targetBounds.length === 1) {
-        leafletMap.setView(targetBounds[0], isKyivFocus ? 14 : 8);
+        leafletMap.setView(targetBounds[0], isCityFocus ? 14 : 8);
       } else if (targetBounds.length > 1) {
-        leafletMap.fitBounds(targetBounds, { padding: [36, 36], maxZoom: isKyivFocus ? 13 : 8 });
+        leafletMap.fitBounds(targetBounds, { padding: [36, 36], maxZoom: isCityFocus ? 13 : 8 });
       }
     }, 100);
   }
@@ -2245,7 +2305,7 @@ function focusMapOnLocation(locId) {
 
   setTimeout(() => {
     leafletMap.invalidateSize();
-    const zoomLvl = loc.isAustralia ? 6 : (loc.isKyiv ? 15 : 8);
+    const zoomLvl = loc.isAustralia ? 6 : (loc.isCityDetail ? 15 : 8);
     leafletMap.flyTo(loc.coords, zoomLvl, { duration: 0.85 });
     const marker = leafletMarkers[locId];
     if (marker) {
@@ -2442,12 +2502,12 @@ function closeLightbox() {
   if (modal) modal.classList.add("hidden");
 }
 
-// ==================== PRUSSIAN LEGEND & RESEARCH DIRECTIONS ====================
+// ==================== ORAL LEGEND & RESEARCH DIRECTIONS ====================
 function renderMysteryAndDirections() {
-  const stepsGrid = document.getElementById("gerlachStepsGrid");
+  const stepsGrid = document.getElementById("legendStepsGrid");
   if (stepsGrid) {
     stepsGrid.innerHTML = "";
-    GERLACH_STORY_STEPS.forEach(s => {
+    ORAL_LEGEND_STEPS.forEach(s => {
       const card = document.createElement("div");
       card.className = "bg-amber-50/60 border border-amber-200/80 rounded-2xl p-4";
       card.innerHTML = `
@@ -2459,10 +2519,10 @@ function renderMysteryAndDirections() {
     });
   }
 
-  const candGrid = document.getElementById("gerlachCandidatesGrid");
+  const candGrid = document.getElementById("legendCandidatesGrid");
   if (candGrid) {
     candGrid.innerHTML = "";
-    GERLACH_CANDIDATES.forEach(c => {
+    ARCHIVE_CANDIDATES.forEach(c => {
       const card = document.createElement("div");
       card.className = "border border-slate-200/90 rounded-2xl p-4 bg-slate-50/60";
       card.innerHTML = `
@@ -2536,9 +2596,16 @@ function switchTab(tabName) {
 }
 
 // ==================== NON-EXTRACTABLE CRYPTOKEY STORAGE (INDEXEDDB) ====================
-const KEY_DB_NAME = "family_archive_keystore_v3";
+const KEY_DB_NAME = "family_archive_keystore_v4";
 const KEY_STORE_NAME = "keys";
 const KEY_RECORD_ID = "active_aes_key";
+const KEY_TTL_MS = 7 * 24 * 60 * 60 * 1000;
+const IDLE_LOCK_MS = 30 * 60 * 1000;
+const IDLE_LOCK_FLAG = "family_archive_idle_locked";
+let failedUnlockAttempts = 0;
+let idleLockTimerId = null;
+let lastActivityTs = Date.now();
+let idleHandlersAttached = false;
 
 function openKeyDatabase() {
   return new Promise((resolve, reject) => {
@@ -2558,20 +2625,33 @@ function openKeyDatabase() {
   });
 }
 
-async function saveCryptoKeyToIndexedDB(cryptoKey, saltB64) {
+async function saveCryptoKeyToIndexedDB(keys, bundle) {
   try {
     const db = await openKeyDatabase();
-    await new Promise((resolve, reject) => {
+    const putRecord = (record) => new Promise((resolve, reject) => {
       const tx = db.transaction(KEY_STORE_NAME, "readwrite");
-      tx.objectStore(KEY_STORE_NAME).put({ key: cryptoKey, salt: saltB64 }, KEY_RECORD_ID);
+      tx.objectStore(KEY_STORE_NAME).put(record, KEY_RECORD_ID);
       tx.oncomplete = () => resolve();
       tx.onerror = () => reject(tx.error);
     });
+    const baseRecord = {
+      bundleKey: keys.bundleKey,
+      mediaKey: keys.mediaKey,
+      salt: bundle.salt,
+      bundleSalt: bundle.bundleSalt,
+      expiresAt: Date.now() + KEY_TTL_MS
+    };
+    try {
+      await putRecord({ hkdfKey: keys.hkdfKey, ...baseRecord });
+    } catch (cloneErr) {
+      // Fallback for browsers that disallow structured cloning of HKDF CryptoKey
+      await putRecord(baseRecord);
+    }
     db.close();
   } catch (e) {}
 }
 
-async function loadCryptoKeyFromIndexedDB(expectedSaltB64) {
+async function loadCryptoKeyFromIndexedDB(bundle) {
   try {
     const db = await openKeyDatabase();
     const record = await new Promise((resolve, reject) => {
@@ -2581,8 +2661,22 @@ async function loadCryptoKeyFromIndexedDB(expectedSaltB64) {
       getReq.onerror = () => reject(getReq.error);
     });
     db.close();
-    if (record && record.key && record.salt === expectedSaltB64) {
-      return record.key;
+    if (record && record.salt === bundle.salt) {
+      if (!record.expiresAt || record.expiresAt <= Date.now()) {
+        await clearStoredCryptoKey();
+        return null;
+      }
+      if (record.bundleSalt === bundle.bundleSalt && record.bundleKey && record.mediaKey) {
+        return { bundleKey: record.bundleKey, mediaKey: record.mediaKey };
+      }
+      if (record.hkdfKey && record.mediaKey && bundle.bundleSalt) {
+        const freshBundleKey = await deriveHkdfAesKey(
+          record.hkdfKey,
+          base64ToBytes(bundle.bundleSalt),
+          ARCHIVE_BUNDLE_KEY_INFO
+        );
+        return { bundleKey: freshBundleKey, mediaKey: record.mediaKey };
+      }
     }
   } catch (e) {}
   return null;
@@ -2609,84 +2703,192 @@ async function clearStoredCryptoKey() {
 let portalInitialized = false;
 let unlockInProgress = false;
 
-async function deriveAesKeyFromPassphrase(passphrase, bundle) {
-  const salt = base64ToBytes(bundle.salt);
-  const keyMaterial = await window.crypto.subtle.importKey(
-    "raw",
-    new TextEncoder().encode(passphrase),
-    { name: "PBKDF2" },
-    false,
-    ["deriveKey"]
-  );
-
+async function deriveHkdfAesKey(hkdfKey, saltBytes, infoStr) {
   return window.crypto.subtle.deriveKey(
     {
-      name: "PBKDF2",
-      salt,
-      iterations: bundle.iter || 600000,
-      hash: "SHA-256"
+      name: "HKDF",
+      hash: "SHA-256",
+      salt: saltBytes,
+      info: new TextEncoder().encode(infoStr)
     },
-    keyMaterial,
+    hkdfKey,
     { name: "AES-GCM", length: 256 },
     false,
     ["decrypt"]
   );
 }
 
-async function decryptBundleWithKey(aesKey, bundle) {
+async function deriveArchiveKeysFromPassphrase(passphrase, bundle) {
+  const epochSalt = base64ToBytes(bundle.salt);
+  const bundleSalt = base64ToBytes(bundle.bundleSalt);
+  const keyMaterial = await window.crypto.subtle.importKey(
+    "raw",
+    new TextEncoder().encode(passphrase),
+    { name: "PBKDF2" },
+    false,
+    ["deriveBits"]
+  );
+
+  const masterBits = await window.crypto.subtle.deriveBits(
+    {
+      name: "PBKDF2",
+      salt: epochSalt,
+      iterations: bundle.iter || 600000,
+      hash: "SHA-256"
+    },
+    keyMaterial,
+    256
+  );
+
+  let hkdfKey;
+  try {
+    hkdfKey = await window.crypto.subtle.importKey(
+      "raw",
+      masterBits,
+      "HKDF",
+      false,
+      ["deriveKey"]
+    );
+  } finally {
+    new Uint8Array(masterBits).fill(0);
+  }
+
+  const bundleKey = await deriveHkdfAesKey(hkdfKey, bundleSalt, ARCHIVE_BUNDLE_KEY_INFO);
+  const mediaKey = await deriveHkdfAesKey(hkdfKey, epochSalt, ARCHIVE_MEDIA_KEY_INFO);
+  return { hkdfKey, bundleKey, mediaKey };
+}
+
+async function decryptBundleWithKeys(bundleKey, mediaKey, bundle) {
+  if (!bundle || bundle.v !== 4 || !bundle.bundleSalt) return false;
   const iv = base64ToBytes(bundle.iv);
   const ciphertext = base64ToBytes(bundle.ct);
+  const additionalData = new TextEncoder().encode(ARCHIVE_BUNDLE_AAD);
   const decryptedBuffer = await window.crypto.subtle.decrypt(
-    { name: "AES-GCM", iv },
-    aesKey,
+    { name: "AES-GCM", iv, additionalData },
+    bundleKey,
     ciphertext
   );
   const jsonText = new TextDecoder("utf-8").decode(decryptedBuffer);
   const parsedData = JSON.parse(jsonText);
-  Object.assign(window, parsedData);
-  activeCryptoKey = aesKey;
+  if (!parsedData || typeof parsedData !== "object" || Array.isArray(parsedData)) {
+    throw new Error("Invalid bundle payload");
+  }
+  ALLOWED_BUNDLE_KEYS.forEach(k => {
+    if (Object.prototype.hasOwnProperty.call(parsedData, k)) {
+      window[k] = parsedData[k];
+    }
+  });
+  activeCryptoKey = mediaKey;
   return typeof window.PEOPLE_DATA !== "undefined";
 }
 
 function applyPortalUiTexts() {
   const ui = window.PORTAL_UI_TEXTS;
-  if (!ui) return;
-  if (ui.pageTitle) document.title = ui.pageTitle;
-  const mapText = {
-    headerSurnamesSub: ui.headerSurnamesSub,
-    headerGenSub: ui.headerGenSub,
-    navMysteryLabel: ui.navMysteryLabel,
-    branchLabelAll: ui.branchAll,
-    branchLabelDirect: ui.branchDirect,
-    branchLabelGerlach: ui.branchGerlach,
-    branchLabelRudenko: ui.branchRudenko,
-    branchLabelMonakov: ui.branchMonakov,
-    timelineSubtitle: ui.timelineSubtitle,
-    eraBtnEmpire: ui.eraEmpire,
-    eraBtnPostwar: ui.eraPostwar,
-    eraBtnKyiv: ui.eraKyiv,
-    mapMainTitle: ui.mapTitle,
-    mapFocusSemeyBtn: ui.mapBtnSemey,
-    mapFocusSydneyBtn: ui.mapBtnSydney,
-    mapBranchBtnGerlach: ui.mapBranchGerlach,
-    mapBranchBtnRudenko: ui.mapBranchRudenko,
-    mapBranchBtnMonakov: ui.mapBranchMonakov,
-    galBtnDvinsk: ui.galDvinsk,
-    galBtnRigaSydney: ui.galRigaSydney,
-    galBtnRudenkoMonakov: ui.galRudenkoMonakov,
-    mysteryMainTitle: ui.mysteryMainTitle,
-    mysteryMainSubtitle: ui.mysteryMainSubtitle,
-    mysteryCandTitle: ui.mysteryCandTitle,
-    mysteryDirSubtitle: ui.mysteryDirSubtitle
-  };
-  Object.entries(mapText).forEach(([id, val]) => {
-    const el = document.getElementById(id);
-    if (el && val) el.textContent = val;
-  });
-  const altBox = document.getElementById("mapAlternatingNamesBox");
-  if (altBox && ui.mapAlternatingNamesHtml) {
-    altBox.innerHTML = sanitizeHtml(ui.mapAlternatingNamesHtml);
+  if (ui) {
+    if (ui.pageTitle) document.title = ui.pageTitle;
+    const mapText = {
+      headerSurnamesSub: ui.headerSurnamesSub,
+      headerGenSub: ui.headerGenSub,
+      navMysteryLabel: ui.navMysteryLabel,
+      branchLabelAll: ui.branchAll,
+      branchLabelDirect: ui.branchDirect,
+      branchLabel1: ui.branch1,
+      branchLabel2: ui.branch2,
+      branchLabel3: ui.branch3,
+      timelineSubtitle: ui.timelineSubtitle,
+      eraBtnEmpire: ui.eraEmpire,
+      eraBtnPostwar: ui.eraPostwar,
+      eraBtnModern: ui.eraModern,
+      mapGeoBadge: ui.mapGeoBadge,
+      mapMainTitle: ui.mapTitle,
+      mapFocusCityBtn: ui.mapBtnCity,
+      mapFocusEastBtn: ui.mapBtnEast,
+      mapFocusOceaniaBtn: ui.mapBtnOceania,
+      mapBranchBtnCity: ui.mapBranchCity,
+      mapBranchBtn1: ui.mapBranch1,
+      mapBranchBtn2: ui.mapBranch2,
+      mapBranchBtn3: ui.mapBranch3,
+      galBtnCol1: ui.galCol1,
+      galBtnCol2: ui.galCol2,
+      galBtnCol3: ui.galCol3,
+      mysteryMainTitle: ui.mysteryMainTitle,
+      mysteryMainSubtitle: ui.mysteryMainSubtitle,
+      mysteryCandTitle: ui.mysteryCandTitle,
+      mysteryDirSubtitle: ui.mysteryDirSubtitle
+    };
+    Object.entries(mapText).forEach(([id, val]) => {
+      const el = document.getElementById(id);
+      if (el && val) el.textContent = val;
+    });
+    const altBox = document.getElementById("mapAlternatingNamesBox");
+    if (altBox && ui.mapAlternatingNamesHtml) {
+      altBox.innerHTML = sanitizeHtml(ui.mapAlternatingNamesHtml);
+    }
   }
+
+  const archiveItems = window.ARCHIVE_GALLERY_ITEMS || [];
+  const metricCount = archiveItems.filter(i => i.category === "metrics" || i.isMetric).length;
+  const timelineCount = (window.TIMELINE_EVENTS || []).length;
+  const mapLocCount = (window.MAP_LOCATIONS || []).length;
+  const dynamicCounts = {
+    navArchiveLabel: `Документи (${archiveItems.length})`,
+    galBtnAll: `Усі (${archiveItems.length})`,
+    galBtnMetrics: `📜 Метричні книги (${metricCount})`,
+    eraBtnAll: `Усі епохи (${timelineCount})`,
+    mapBranchBtnAll: `Усі лінії (${mapLocCount})`
+  };
+  Object.entries(dynamicCounts).forEach(([id, val]) => {
+    const el = document.getElementById(id);
+    if (el) el.textContent = val;
+  });
+}
+
+function performIdleLock() {
+  if (idleLockTimerId) {
+    clearTimeout(idleLockTimerId);
+    idleLockTimerId = null;
+  }
+  try { sessionStorage.setItem(IDLE_LOCK_FLAG, "1"); } catch (e) {}
+  decryptedBlobUrlCache.forEach(url => {
+    try { URL.revokeObjectURL(url); } catch (e) {}
+  });
+  decryptedBlobUrlCache.clear();
+  activeCryptoKey = null;
+  window.location.reload();
+}
+
+function initIdleAutoLock() {
+  const resetTimer = () => {
+    if (idleLockTimerId) clearTimeout(idleLockTimerId);
+    idleLockTimerId = setTimeout(performIdleLock, IDLE_LOCK_MS);
+  };
+
+  lastActivityTs = Date.now();
+  resetTimer();
+
+  if (idleHandlersAttached) return;
+  idleHandlersAttached = true;
+
+  const onActivity = () => {
+    const now = Date.now();
+    if (now - lastActivityTs < 5000) return;
+    lastActivityTs = now;
+    resetTimer();
+  };
+
+  ["pointerdown", "keydown", "wheel", "touchstart"].forEach(evt => {
+    window.addEventListener(evt, onActivity, { passive: true });
+  });
+
+  document.addEventListener("visibilitychange", () => {
+    if (document.visibilityState === "visible") {
+      if (Date.now() - lastActivityTs >= IDLE_LOCK_MS) {
+        performIdleLock();
+      } else {
+        resetTimer();
+      }
+    }
+  });
 }
 
 function completePortalInitialization() {
@@ -2707,7 +2909,7 @@ function completePortalInitialization() {
       .forEach(p => {
         const opt = document.createElement("option");
         opt.value = p.id;
-        opt.textContent = `${p.genRoman.replace(" покоління", " пок.")} • ${p.shortName}`;
+        opt.textContent = `${p.genRoman.replace(" покоління", " пок.")} • ${maskLivingDatesInText(p.shortName, p)}`;
         quickSelect.appendChild(opt);
       });
 
@@ -2724,6 +2926,7 @@ function completePortalInitialization() {
   renderTimeline("all");
   renderArchiveGallery("all");
   renderMysteryAndDirections();
+  initIdleAutoLock();
 }
 
 async function unlockWithPassphrase(rawPassphrase, rememberDevice = false) {
@@ -2736,14 +2939,16 @@ async function unlockWithPassphrase(rawPassphrase, rememberDevice = false) {
 
   unlockInProgress = true;
   try {
-    const aesKey = await deriveAesKeyFromPassphrase(cleaned, bundle);
-    const ok = await decryptBundleWithKey(aesKey, bundle);
+    const keys = await deriveArchiveKeysFromPassphrase(cleaned, bundle);
+    const ok = await decryptBundleWithKeys(keys.bundleKey, keys.mediaKey, bundle);
     if (!ok) {
       unlockInProgress = false;
       return false;
     }
+    try { sessionStorage.removeItem(IDLE_LOCK_FLAG); } catch (e) {}
+    failedUnlockAttempts = 0;
     if (rememberDevice) {
-      await saveCryptoKeyToIndexedDB(aesKey, bundle.salt);
+      await saveCryptoKeyToIndexedDB(keys, bundle);
     } else {
       await clearStoredCryptoKey();
     }
@@ -2756,6 +2961,10 @@ async function unlockWithPassphrase(rawPassphrase, rememberDevice = false) {
 }
 
 async function lockAndExitArchive() {
+  if (idleLockTimerId) {
+    clearTimeout(idleLockTimerId);
+    idleLockTimerId = null;
+  }
   await clearStoredCryptoKey();
   decryptedBlobUrlCache.forEach(url => {
     try { URL.revokeObjectURL(url); } catch (e) {}
@@ -2766,8 +2975,9 @@ async function lockAndExitArchive() {
 }
 
 window.addEventListener("DOMContentLoaded", async () => {
-  // Always remove legacy base64 PIN from localStorage
+  // Always remove legacy base64 PIN from localStorage and obsolete v3 keystore DB
   try { localStorage.removeItem("family_archive_session_v2"); } catch (e) {}
+  try { window.indexedDB?.deleteDatabase("family_archive_keystore_v3"); } catch (e) {}
 
   if (typeof lucide !== "undefined") {
     try { lucide.createIcons(); } catch (e) {}
@@ -2802,8 +3012,10 @@ window.addEventListener("DOMContentLoaded", async () => {
       return;
     }
 
-    // Rate-limit delay (1.5s) on failed attempt
-    await new Promise(r => setTimeout(r, 1500));
+    // Rate-limit exponential backoff delay on failed attempt (1.5s .. 15s)
+    failedUnlockAttempts += 1;
+    const delayMs = Math.min(1500 * Math.pow(2, failedUnlockAttempts - 1), 15000);
+    await new Promise(r => setTimeout(r, delayMs));
     if (submitBtn) {
       submitBtn.disabled = false;
       submitBtn.textContent = "Відкрити родинний архів →";
@@ -2872,7 +3084,8 @@ window.addEventListener("DOMContentLoaded", async () => {
     if (!p || !p.mapLocId) return;
     closePersonSheet();
     switchTab("map");
-    const needsWide = p.mapLocId === "loc_sydney" || p.mapLocId === "loc_semipalatinsk";
+    const locObj = (window.MAP_LOCATIONS || []).find(l => l.id === p.mapLocId);
+    const needsWide = Boolean(locObj && (locObj.isAustralia || locObj.isDistantEast));
     initOrUpdateMap("all", { focusRegion: needsWide ? "all" : "europe" });
     focusMapOnLocation(p.mapLocId);
   });
@@ -2923,17 +3136,17 @@ window.addEventListener("DOMContentLoaded", async () => {
     btn.addEventListener("click", () => {
       const br = btn.getAttribute("data-map-branch");
       setMapBranchPillActive(br);
-      initOrUpdateMap(br, { focusRegion: br === "kyiv" ? "kyiv" : "europe" });
+      initOrUpdateMap(br, { focusRegion: br === "city_focus" ? "city_focus" : "europe" });
     });
   });
 
-  document.getElementById("mapFocusKyivBtn")?.addEventListener("click", () => {
-    setMapBranchPillActive("kyiv");
-    initOrUpdateMap("kyiv", { focusRegion: "kyiv" });
+  document.getElementById("mapFocusCityBtn")?.addEventListener("click", () => {
+    setMapBranchPillActive("city_focus");
+    initOrUpdateMap("city_focus", { focusRegion: "city_focus" });
   });
 
   document.getElementById("mapFocusEuropeBtn")?.addEventListener("click", () => {
-    if (currentMapBranch === "kyiv") {
+    if (currentMapBranch === "city_focus") {
       setMapBranchPillActive("all");
       initOrUpdateMap("all", { focusRegion: "europe" });
     } else {
@@ -2941,18 +3154,22 @@ window.addEventListener("DOMContentLoaded", async () => {
     }
   });
 
-  document.getElementById("mapFocusSemeyBtn")?.addEventListener("click", () => {
-    if (currentMapBranch !== "all" && currentMapBranch !== "monakov") {
+  document.getElementById("mapFocusEastBtn")?.addEventListener("click", () => {
+    const eastLoc = (window.MAP_LOCATIONS || []).find(l => l.isDistantEast);
+    if (!eastLoc) return;
+    if (currentMapBranch !== "all" && currentMapBranch !== eastLoc.branch) {
       initOrUpdateMap("all", { focusRegion: "all" });
     }
-    focusMapOnLocation("loc_semipalatinsk");
+    focusMapOnLocation(eastLoc.id);
   });
 
-  document.getElementById("mapFocusSydneyBtn")?.addEventListener("click", () => {
-    if (currentMapBranch !== "all" && currentMapBranch !== "gerlach") {
+  document.getElementById("mapFocusOceaniaBtn")?.addEventListener("click", () => {
+    const ocLoc = (window.MAP_LOCATIONS || []).find(l => l.isAustralia);
+    if (!ocLoc) return;
+    if (currentMapBranch !== "all" && currentMapBranch !== ocLoc.branch) {
       initOrUpdateMap("all", { focusRegion: "all" });
     }
-    focusMapOnLocation("loc_sydney");
+    focusMapOnLocation(ocLoc.id);
   });
 
   document.getElementById("mapToggleRoutes")?.addEventListener("click", (e) => {
@@ -3003,14 +3220,16 @@ window.addEventListener("DOMContentLoaded", async () => {
     }
   });
 
-  // Try restoring non-extractable CryptoKey from IndexedDB if user previously checked "Remember on this device"
+  // Try restoring non-extractable HKDF/AES CryptoKeys from IndexedDB if user previously checked "Remember on this device"
+  let isIdleLocked = false;
+  try { isIdleLocked = sessionStorage.getItem(IDLE_LOCK_FLAG) === "1"; } catch (e) {}
   const bundle = window.ENCRYPTED_FAMILY_ARCHIVE;
-  if (bundle && bundle.salt && bundle.ct) {
-    const savedKey = await loadCryptoKeyFromIndexedDB(bundle.salt);
-    if (savedKey) {
+  if (!isIdleLocked && bundle && bundle.salt && bundle.bundleSalt && bundle.ct) {
+    const savedKeys = await loadCryptoKeyFromIndexedDB(bundle);
+    if (savedKeys) {
       try {
         unlockInProgress = true;
-        const ok = await decryptBundleWithKey(savedKey, bundle);
+        const ok = await decryptBundleWithKeys(savedKeys.bundleKey, savedKeys.mediaKey, bundle);
         if (ok) {
           completePortalInitialization();
           return;

@@ -3,15 +3,13 @@
 <head>
   <meta charset="UTF-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1.0" />
-  <meta http-equiv="Content-Security-Policy" content="default-src 'self'; script-src 'self'; style-src 'self' 'unsafe-inline' https://fonts.googleapis.com; font-src 'self' https://fonts.gstatic.com; img-src 'self' blob: data: https://tile.openstreetmap.org https://*.tile.openstreetmap.org; connect-src 'self'; object-src 'none'; base-uri 'none'; form-action 'none';" />
+  <meta http-equiv="Content-Security-Policy" content="default-src 'self'; script-src 'self'; style-src 'self' 'unsafe-inline'; font-src 'self'; img-src 'self' blob: data: https://tile.openstreetmap.org https://*.tile.openstreetmap.org; connect-src 'self'; worker-src 'none'; frame-src 'none'; object-src 'none'; base-uri 'none'; form-action 'none';" />
   <meta name="robots" content="noindex, nofollow, noarchive, nosnippet, noimageindex" />
   <meta name="googlebot" content="noindex, nofollow, noarchive, nosnippet, noimageindex" />
   <meta name="referrer" content="strict-origin-when-cross-origin" />
   <title>Приватний родинний архів</title>
-  <link rel="preconnect" href="https://fonts.googleapis.com" />
-  <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
-  <link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700&family=Playfair+Display:ital,wght@0,600;0,700;1,600&display=swap" rel="stylesheet" />
-  <link rel="stylesheet" href="vendor/tailwind.min.css?v=36" />
+  <link rel="stylesheet" href="vendor/fonts.css?v=38" />
+  <link rel="stylesheet" href="vendor/tailwind.min.css?v=38" />
   <link rel="stylesheet" href="vendor/leaflet.css?v=27" />
   <script src="vendor/leaflet.js?v=27"></script>
   <script src="vendor/d3.min.js?v=27"></script>
@@ -26,7 +24,7 @@
       overflow-x: clip;
     }
     body {
-      font-family: 'Inter', -apple-system, BlinkMacSystemFont, sans-serif;
+      font-family: 'Inter', system-ui, -apple-system, BlinkMacSystemFont, sans-serif;
       background-color: #f8fafc;
       color: #0f172a;
       -webkit-tap-highlight-color: transparent;
@@ -149,7 +147,7 @@
       z-index: 5 !important;
     }
     .family-map-popup {
-      font-family: 'Inter', -apple-system, BlinkMacSystemFont, sans-serif;
+      font-family: 'Inter', system-ui, -apple-system, BlinkMacSystemFont, sans-serif;
       max-height: 165px;
       overflow-y: auto;
       -webkit-overflow-scrolling: touch;
@@ -251,7 +249,7 @@
         </button>
         <button data-nav-tab="archive" class="nav-tab-btn px-3 py-1.5 rounded-lg text-xs font-medium text-slate-600 hover:text-slate-900 transition flex items-center gap-1.5">
           <i data-lucide="images" class="w-3.5 h-3.5"></i>
-          <span>Документи (98)</span>
+          <span id="navArchiveLabel">Документи</span>
         </button>
         <button data-nav-tab="mystery" class="nav-tab-btn px-3 py-1.5 rounded-lg text-xs font-medium text-slate-600 hover:text-slate-900 transition flex items-center gap-1.5">
           <i data-lucide="book-open" class="w-3.5 h-3.5 text-amber-600"></i>
@@ -290,17 +288,17 @@
           <button data-branch-filter="direct" class="branch-pill px-3 py-1.5 rounded-xl text-xs font-medium text-amber-900 bg-amber-50 hover:bg-amber-100 border border-amber-200/80 whitespace-nowrap transition flex items-center gap-1">
             <span id="branchLabelDirect">✨ Пряма лінія</span>
           </button>
-          <button data-branch-filter="gerlach" class="branch-pill px-3 py-1.5 rounded-xl text-xs font-medium text-slate-700 hover:bg-slate-100 whitespace-nowrap transition flex items-center gap-1.5">
+          <button data-branch-filter="branch_1" class="branch-pill px-3 py-1.5 rounded-xl text-xs font-medium text-slate-700 hover:bg-slate-100 whitespace-nowrap transition flex items-center gap-1.5">
             <span class="w-2 h-2 rounded-full bg-amber-500"></span>
-            <span id="branchLabelGerlach">Гілка I</span>
+            <span id="branchLabel1">Гілка I</span>
           </button>
-          <button data-branch-filter="rudenko" class="branch-pill px-3 py-1.5 rounded-xl text-xs font-medium text-slate-700 hover:bg-slate-100 whitespace-nowrap transition flex items-center gap-1.5">
+          <button data-branch-filter="branch_2" class="branch-pill px-3 py-1.5 rounded-xl text-xs font-medium text-slate-700 hover:bg-slate-100 whitespace-nowrap transition flex items-center gap-1.5">
             <span class="w-2 h-2 rounded-full bg-sky-500"></span>
-            <span id="branchLabelRudenko">Гілка II</span>
+            <span id="branchLabel2">Гілка II</span>
           </button>
-          <button data-branch-filter="monakov" class="branch-pill px-3 py-1.5 rounded-xl text-xs font-medium text-slate-700 hover:bg-slate-100 whitespace-nowrap transition flex items-center gap-1.5">
+          <button data-branch-filter="branch_3" class="branch-pill px-3 py-1.5 rounded-xl text-xs font-medium text-slate-700 hover:bg-slate-100 whitespace-nowrap transition flex items-center gap-1.5">
             <span class="w-2 h-2 rounded-full bg-emerald-500"></span>
-            <span id="branchLabelMonakov">Гілка III</span>
+            <span id="branchLabel3">Гілка III</span>
           </button>
           <div class="w-px h-5 bg-slate-200 mx-0.5 flex-shrink-0"></div>
           <button id="toggleCollateralBtn" type="button" aria-pressed="false" class="px-3 py-1.5 rounded-xl text-xs font-medium text-slate-700 bg-slate-50 hover:bg-slate-100 border border-slate-200/90 whitespace-nowrap transition flex items-center gap-1.5">
@@ -459,12 +457,12 @@
 
         <!-- Era Filter Pills -->
         <div class="flex items-center gap-1.5 overflow-x-auto no-scrollbar pt-4 pb-2">
-          <button data-era-filter="all" class="era-pill px-3 py-1.5 rounded-xl text-xs font-semibold bg-slate-900 text-white whitespace-nowrap transition">Усі епохи (41)</button>
+          <button id="eraBtnAll" data-era-filter="all" class="era-pill px-3 py-1.5 rounded-xl text-xs font-semibold bg-slate-900 text-white whitespace-nowrap transition">Усі епохи</button>
           <button data-era-filter="roots" class="era-pill px-3 py-1.5 rounded-xl text-xs font-medium bg-slate-100 text-slate-700 hover:bg-slate-200 whitespace-nowrap transition">Коріння (XIX ст.)</button>
           <button id="eraBtnEmpire" data-era-filter="empire" class="era-pill px-3 py-1.5 rounded-xl text-xs font-medium bg-slate-100 text-slate-700 hover:bg-slate-200 whitespace-nowrap transition">Початок XX ст.</button>
           <button data-era-filter="interwar" class="era-pill px-3 py-1.5 rounded-xl text-xs font-medium bg-slate-100 text-slate-700 hover:bg-slate-200 whitespace-nowrap transition">Міжвоєнні роки (1920–1935)</button>
           <button id="eraBtnPostwar" data-era-filter="postwar" class="era-pill px-3 py-1.5 rounded-xl text-xs font-medium bg-slate-100 text-slate-700 hover:bg-slate-200 whitespace-nowrap transition">Повоєнні роки (1941–1968)</button>
-          <button id="eraBtnKyiv" data-era-filter="kyiv" class="era-pill px-3 py-1.5 rounded-xl text-xs font-medium bg-slate-100 text-slate-700 hover:bg-slate-200 whitespace-nowrap transition">Сучасний період</button>
+          <button id="eraBtnModern" data-era-filter="modern" class="era-pill px-3 py-1.5 rounded-xl text-xs font-medium bg-slate-100 text-slate-700 hover:bg-slate-200 whitespace-nowrap transition">Сучасний період</button>
         </div>
 
         <!-- Vertical Timeline Container -->
@@ -477,27 +475,27 @@
       <div class="bg-white rounded-3xl p-3 sm:p-6 shadow-sm border border-slate-200/80">
         <div class="flex flex-col lg:flex-row lg:items-center lg:justify-between gap-3 border-b border-slate-100 pb-4">
           <div>
-            <span class="text-xs font-bold uppercase tracking-wider text-sky-800 bg-sky-50 border border-sky-200/60 px-2.5 py-1 rounded-lg">Географія роду (37 історичних точок • 13 адрес у Києві)</span>
+            <span id="mapGeoBadge" class="text-xs font-bold uppercase tracking-wider text-sky-800 bg-sky-50 border border-sky-200/60 px-2.5 py-1 rounded-lg">Географія маршрутів</span>
             <h2 id="mapMainTitle" class="text-lg sm:text-xl font-bold font-serif-editorial text-slate-900 mt-1.5">
               Інтерактивна карта переселень роду
             </h2>
           </div>
           <div class="flex items-center gap-1.5 overflow-x-auto no-scrollbar py-1">
-            <button id="mapFocusKyivBtn" type="button" class="px-3 py-1.5 rounded-xl text-xs font-semibold bg-slate-900 text-white shadow-sm hover:bg-slate-700 whitespace-nowrap transition">🇺🇦 Київ (13 адрес)</button>
+            <button id="mapFocusCityBtn" type="button" class="px-3 py-1.5 rounded-xl text-xs font-semibold bg-slate-900 text-white shadow-sm hover:bg-slate-700 whitespace-nowrap transition">Міські адреси</button>
             <button id="mapFocusEuropeBtn" type="button" class="px-3 py-1.5 rounded-xl text-xs font-semibold bg-sky-600 text-white shadow-sm hover:bg-sky-500 whitespace-nowrap transition">🇪🇺 Європа (основні землі)</button>
-            <button id="mapFocusSemeyBtn" type="button" class="px-3 py-1.5 rounded-xl text-xs font-semibold bg-emerald-600 text-white shadow-sm hover:bg-emerald-500 whitespace-nowrap transition">Східний маршрут</button>
-            <button id="mapFocusSydneyBtn" type="button" class="px-3 py-1.5 rounded-xl text-xs font-semibold bg-rose-600 text-white shadow-sm hover:bg-rose-500 whitespace-nowrap transition">Океанія</button>
+            <button id="mapFocusEastBtn" type="button" class="px-3 py-1.5 rounded-xl text-xs font-semibold bg-emerald-600 text-white shadow-sm hover:bg-emerald-500 whitespace-nowrap transition">Східний маршрут</button>
+            <button id="mapFocusOceaniaBtn" type="button" class="px-3 py-1.5 rounded-xl text-xs font-semibold bg-rose-600 text-white shadow-sm hover:bg-rose-500 whitespace-nowrap transition">Океанія</button>
             <button id="mapToggleRoutes" type="button" class="px-3 py-1.5 rounded-xl text-xs font-semibold bg-amber-500 text-slate-950 shadow-sm whitespace-nowrap transition">✨ Маршрути: УВІМК.</button>
           </div>
         </div>
 
         <!-- Branch Filter Row -->
         <div class="flex items-center gap-1.5 overflow-x-auto no-scrollbar pt-3 pb-1">
-          <button data-map-branch="all" class="map-branch-btn px-3 py-1.5 rounded-xl text-xs font-semibold bg-slate-900 text-white whitespace-nowrap transition">Усі лінії (37)</button>
-          <button data-map-branch="kyiv" class="map-branch-btn px-3 py-1.5 rounded-xl text-xs font-medium bg-slate-100 text-slate-700 hover:bg-slate-200 whitespace-nowrap transition">🇺🇦 Київ детально (13)</button>
-          <button id="mapBranchBtnGerlach" data-map-branch="gerlach" class="map-branch-btn px-3 py-1.5 rounded-xl text-xs font-medium bg-slate-100 text-slate-700 hover:bg-slate-200 whitespace-nowrap transition">Гілка I (10)</button>
-          <button id="mapBranchBtnRudenko" data-map-branch="rudenko" class="map-branch-btn px-3 py-1.5 rounded-xl text-xs font-medium bg-slate-100 text-slate-700 hover:bg-slate-200 whitespace-nowrap transition">Гілка II (15)</button>
-          <button id="mapBranchBtnMonakov" data-map-branch="monakov" class="map-branch-btn px-3 py-1.5 rounded-xl text-xs font-medium bg-slate-100 text-slate-700 hover:bg-slate-200 whitespace-nowrap transition">Гілка III (12)</button>
+          <button id="mapBranchBtnAll" data-map-branch="all" class="map-branch-btn px-3 py-1.5 rounded-xl text-xs font-semibold bg-slate-900 text-white whitespace-nowrap transition">Усі лінії</button>
+          <button id="mapBranchBtnCity" data-map-branch="city_focus" class="map-branch-btn px-3 py-1.5 rounded-xl text-xs font-medium bg-slate-100 text-slate-700 hover:bg-slate-200 whitespace-nowrap transition">Детальний план</button>
+          <button id="mapBranchBtn1" data-map-branch="branch_1" class="map-branch-btn px-3 py-1.5 rounded-xl text-xs font-medium bg-slate-100 text-slate-700 hover:bg-slate-200 whitespace-nowrap transition">Гілка I</button>
+          <button id="mapBranchBtn2" data-map-branch="branch_2" class="map-branch-btn px-3 py-1.5 rounded-xl text-xs font-medium bg-slate-100 text-slate-700 hover:bg-slate-200 whitespace-nowrap transition">Гілка II</button>
+          <button id="mapBranchBtn3" data-map-branch="branch_3" class="map-branch-btn px-3 py-1.5 rounded-xl text-xs font-medium bg-slate-100 text-slate-700 hover:bg-slate-200 whitespace-nowrap transition">Гілка III</button>
         </div>
 
         <div class="grid grid-cols-1 lg:grid-cols-12 gap-5 mt-3 items-start">
@@ -525,11 +523,11 @@
             </p>
           </div>
           <div class="flex items-center gap-1.5 overflow-x-auto no-scrollbar py-1">
-            <button data-gal-filter="all" class="gal-filter-btn px-3.5 py-1.5 rounded-xl text-xs font-semibold bg-slate-900 text-white whitespace-nowrap transition">Усі (98)</button>
-            <button id="galBtnMetrics" data-gal-filter="metrics" class="gal-filter-btn px-3.5 py-1.5 rounded-xl text-xs font-medium bg-slate-100 text-slate-700 hover:bg-slate-200 whitespace-nowrap transition">📜 Метричні книги (38)</button>
-            <button id="galBtnDvinsk" data-gal-filter="dvinsk" class="gal-filter-btn px-3.5 py-1.5 rounded-xl text-xs font-medium bg-slate-100 text-slate-700 hover:bg-slate-200 whitespace-nowrap transition">Колекція I (25)</button>
-            <button id="galBtnRigaSydney" data-gal-filter="riga_sydney" class="gal-filter-btn px-3.5 py-1.5 rounded-xl text-xs font-medium bg-slate-100 text-slate-700 hover:bg-slate-200 whitespace-nowrap transition">Колекція II (10)</button>
-            <button id="galBtnRudenkoMonakov" data-gal-filter="rudenko_monakov" class="gal-filter-btn px-3.5 py-1.5 rounded-xl text-xs font-medium bg-slate-100 text-slate-700 hover:bg-slate-200 whitespace-nowrap transition">Колекція III (37)</button>
+            <button id="galBtnAll" data-gal-filter="all" class="gal-filter-btn px-3.5 py-1.5 rounded-xl text-xs font-semibold bg-slate-900 text-white whitespace-nowrap transition">Усі</button>
+            <button id="galBtnMetrics" data-gal-filter="metrics" class="gal-filter-btn px-3.5 py-1.5 rounded-xl text-xs font-medium bg-slate-100 text-slate-700 hover:bg-slate-200 whitespace-nowrap transition">📜 Метричні книги</button>
+            <button id="galBtnCol1" data-gal-filter="col_1" class="gal-filter-btn px-3.5 py-1.5 rounded-xl text-xs font-medium bg-slate-100 text-slate-700 hover:bg-slate-200 whitespace-nowrap transition">Колекція I</button>
+            <button id="galBtnCol2" data-gal-filter="col_2" class="gal-filter-btn px-3.5 py-1.5 rounded-xl text-xs font-medium bg-slate-100 text-slate-700 hover:bg-slate-200 whitespace-nowrap transition">Колекція II</button>
+            <button id="galBtnCol3" data-gal-filter="col_3" class="gal-filter-btn px-3.5 py-1.5 rounded-xl text-xs font-medium bg-slate-100 text-slate-700 hover:bg-slate-200 whitespace-nowrap transition">Колекція III</button>
           </div>
         </div>
 
@@ -549,12 +547,12 @@
           Історичні свідчення, сімейні схеми та архівні світлини:
         </p>
 
-        <div id="gerlachStepsGrid" class="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-4 mt-5"></div>
+        <div id="legendStepsGrid" class="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-4 mt-5"></div>
 
         <h3 id="mysteryCandTitle" class="text-base sm:text-lg font-bold font-serif-editorial text-slate-900 mt-7 mb-3">
           Історичні кандидати та архівні паралелі
         </h3>
-        <div id="gerlachCandidatesGrid" class="grid grid-cols-1 md:grid-cols-2 gap-4"></div>
+        <div id="legendCandidatesGrid" class="grid grid-cols-1 md:grid-cols-2 gap-4"></div>
       </div>
 
       <!-- Part 2: Read-Only Research Directions & Open Mysteries -->
@@ -622,7 +620,7 @@
     <div id="lightboxCaption" class="text-left text-xs text-slate-200 max-w-5xl w-full mx-auto bg-slate-900/95 px-3.5 py-2.5 sm:px-4 sm:py-3 rounded-2xl border border-slate-800 z-10 leading-relaxed max-h-[34dvh] overflow-y-auto space-y-2"></div>
   </div>
 
-  <script src="js/data.enc.js?v=bc6658473b0b"></script>
-  <script src="js/app.js?v=36"></script>
+  <script src="js/data.enc.js?v=69fc156a2d65"></script>
+  <script src="js/app.js?v=38"></script>
 </body>
 </html>
