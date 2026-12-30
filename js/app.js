@@ -1863,20 +1863,51 @@ function selectPerson(personId, options = { center: true, openSheet: true }) {
   const docsDetailList = document.getElementById("sheetDocsDetailList");
   const docsCountBadge = document.getElementById("sheetDocsCountBadge");
   const toggleDocsDetailBtn = document.getElementById("sheetToggleDocsDetailBtn");
+  const docsNavGroup = document.getElementById("sheetDocsNavGroup");
+  const docsPrevBtn = document.getElementById("sheetDocsPrevBtn");
+  const docsNextBtn = document.getElementById("sheetDocsNextBtn");
+  const docsHint = document.getElementById("sheetDocsHint");
 
   if (docsStripBox && docsStrip && docsDetailList) {
     docsStrip.innerHTML = "";
+    docsStrip.scrollLeft = 0;
     docsDetailList.innerHTML = "";
     docsDetailList.classList.add("hidden");
 
     if (docs.length > 0) {
       docsStripBox.classList.remove("hidden");
       if (docsCountBadge) docsCountBadge.textContent = String(docs.length);
+      if (docsHint) docsHint.classList.remove("hidden");
+
+      const docsToggleCollapsedClass = "px-2.5 py-1 rounded-xl bg-amber-100/90 hover:bg-amber-200/90 text-amber-950 border border-amber-300 text-[11.5px] font-bold shadow-sm inline-flex items-center gap-1 transition whitespace-nowrap cursor-pointer";
+      const docsToggleExpandedClass = "px-2.5 py-1 rounded-xl bg-amber-500 hover:bg-amber-600 text-slate-950 border border-amber-600 text-[11.5px] font-bold shadow-sm inline-flex items-center gap-1 transition whitespace-nowrap cursor-pointer";
+
+      if (docsNavGroup) {
+        if (docs.length > 2) {
+          docsNavGroup.classList.remove("hidden");
+          docsNavGroup.classList.add("inline-flex");
+        } else {
+          docsNavGroup.classList.add("hidden");
+          docsNavGroup.classList.remove("inline-flex");
+        }
+      }
+      if (docsPrevBtn) {
+        docsPrevBtn.onclick = () => docsStrip.scrollBy({ left: -270, behavior: "smooth" });
+      }
+      if (docsNextBtn) {
+        docsNextBtn.onclick = () => docsStrip.scrollBy({ left: 270, behavior: "smooth" });
+      }
+
       if (toggleDocsDetailBtn) {
-        toggleDocsDetailBtn.textContent = "Описи ▾";
+        toggleDocsDetailBtn.setAttribute("aria-expanded", "false");
+        toggleDocsDetailBtn.className = docsToggleCollapsedClass;
+        toggleDocsDetailBtn.textContent = `📋 Розгорнути описи (${docs.length}) ▾`;
         toggleDocsDetailBtn.onclick = () => {
           const isHidden = docsDetailList.classList.toggle("hidden");
-          toggleDocsDetailBtn.textContent = isHidden ? "Описи ▾" : "Згорнути ▴";
+          toggleDocsDetailBtn.setAttribute("aria-expanded", isHidden ? "false" : "true");
+          toggleDocsDetailBtn.className = isHidden ? docsToggleCollapsedClass : docsToggleExpandedClass;
+          toggleDocsDetailBtn.textContent = isHidden ? `📋 Розгорнути описи (${docs.length}) ▾` : "📋 Сховати описи ▴";
+          if (docsHint) docsHint.classList.toggle("hidden", !isHidden);
         };
       }
 
@@ -1888,11 +1919,11 @@ function selectPerson(personId, options = { center: true, openSheet: true }) {
         // Compact filmstrip card
         const thumbBtn = document.createElement("button");
         thumbBtn.type = "button";
-        thumbBtn.className = "group w-[132px] flex-shrink-0 bg-white hover:bg-amber-50/50 rounded-xl border border-slate-200/90 hover:border-amber-400 p-1.5 text-left transition flex flex-col gap-1.5 shadow-sm";
+        thumbBtn.className = "group w-[136px] flex-shrink-0 bg-white hover:bg-amber-50/50 rounded-xl border border-slate-200/90 hover:border-amber-400 p-1.5 text-left transition flex flex-col gap-1.5 shadow-sm";
         thumbBtn.title = doc.title;
         thumbBtn.innerHTML = `
-          <div class="relative w-full h-[76px] rounded-lg bg-slate-100 overflow-hidden border border-slate-100 flex items-center justify-center">
-            <img data-enc-src="${escapeHtml(doc.cleanPath)}" src="${TRANSPARENT_PIXEL}" alt="${escapeHtml(doc.title)}" class="w-full h-full object-cover group-hover:scale-105 transition duration-200" loading="lazy" />
+          <div class="relative w-full h-[84px] rounded-lg bg-slate-100 overflow-hidden border border-slate-100 flex items-center justify-center">
+            <img data-enc-src="${escapeHtml(doc.cleanPath)}" src="${TRANSPARENT_PIXEL}" alt="${escapeHtml(doc.title)}" class="w-full h-full object-cover object-top group-hover:scale-105 transition duration-200" loading="lazy" />
             <span class="absolute top-1 left-1 text-[9.5px] font-bold bg-slate-900/75 text-white px-1.5 py-0.2 rounded">${idx + 1}</span>
             ${(hasGroup || hasTech) ? `<span class="absolute bottom-1 right-1 text-[9.5px] font-bold bg-amber-500/95 text-slate-950 px-1 py-0.2 rounded shadow-sm">${hasGroup ? `👥 ${doc.photoLegend.length}` : "🔬"}</span>` : ""}
           </div>
