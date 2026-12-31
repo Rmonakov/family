@@ -608,8 +608,16 @@ function toggleCoupleCollateral(cKey) {
         lastLiveFramePos = null;
         const zoomLayerEl = document.getElementById("treeZoomLayer");
         const svgEl = document.getElementById("treeSvgLayer");
-        if (zoomLayerEl) zoomLayerEl.style.width = `${targetLayout.width}px`;
-        if (svgEl) svgEl.setAttribute("width", String(targetLayout.width));
+        const maxBandY = Math.max(1290, ...getGenerationBands().map(b => b.y || 0));
+        const canvasHeight = maxBandY + 130;
+        if (zoomLayerEl) {
+          zoomLayerEl.style.width = `${targetLayout.width}px`;
+          zoomLayerEl.style.height = `${canvasHeight}px`;
+        }
+        if (svgEl) {
+          svgEl.setAttribute("width", String(targetLayout.width));
+          svgEl.setAttribute("height", String(canvasHeight));
+        }
       }
     }
   };
@@ -631,10 +639,16 @@ function renderTreeGraph(renderOpts = null) {
   const xMap = renderOpts?.xOverrideMap || activeLayout.pos;
   const visSet = renderOpts?.visibleSetOverride || activeLayout.visibleIds;
   const canvasWidth = renderOpts?.canvasWidthOverride || activeLayout.width;
+  const maxBandY = Math.max(1290, ...getGenerationBands().map(b => b.y || 0));
+  const canvasHeight = maxBandY + 130;
   activeCanvasWidth = canvasWidth;
 
-  if (zoomLayerEl) zoomLayerEl.style.width = `${canvasWidth}px`;
+  if (zoomLayerEl) {
+    zoomLayerEl.style.width = `${canvasWidth}px`;
+    zoomLayerEl.style.height = `${canvasHeight}px`;
+  }
   svgEl.setAttribute("width", String(canvasWidth));
+  svgEl.setAttribute("height", String(canvasHeight));
 
   svgEl.innerHTML = "";
   nodesLayer.innerHTML = "";
@@ -1018,7 +1032,7 @@ function renderTreeGraph(renderOpts = null) {
           </div>
           <div class="flex items-center gap-1 text-[10px]">
             ${person.photo && person.secondPhoto ? '<span title="2 архівні портрети (відкрийте картку)">📷×2</span>' : (person.photo ? '<span title="Є архівне фото">📷</span>' : '')}
-            ${person.docImage ? '<span title="Є оцифрований документ">📜</span>' : ''}
+            ${(person.docImage || (person.extraDocs && person.extraDocs.length > 0)) ? '<span title="Є оцифрований документ або архівний шифр">📜</span>' : ''}
           </div>
         </div>
         <div class="text-xs font-bold ${nameColorClass} leading-tight truncate mt-1" title="${escapeHtml(displayFullName)}">
@@ -1710,7 +1724,26 @@ function collectPersonDocuments(person) {
   }
 
   (person.extraDocs || []).forEach(ex => {
-    if (!ex || !ex.img) return;
+    if (!ex || (!ex.img && !ex.title)) return;
+    if (!ex.img) {
+      const title = ex.title || "Архівне джерело";
+      const rawUrl = String(ex.url || "").trim();
+      const safeUrl = /^https:\/\//.test(rawUrl) ? rawUrl : "";
+      const key = `ext::${safeUrl}::${title}`;
+      if (seenKey.has(key)) return;
+      seenKey.add(key);
+      docs.push({
+        img: "",
+        cleanPath: "",
+        isExternalRef: true,
+        url: safeUrl,
+        title,
+        desc: ex.desc || "",
+        techNotes: ex.techNotes || "",
+        photoLegend: []
+      });
+      return;
+    }
     const cleanPath = String(ex.img).split("?")[0];
     const meta = findPhotoDetails(ex.img, person);
     const title = ex.title || meta.title || "Архівний документ";
@@ -1912,9 +1945,77 @@ function selectPerson(personId, options = { center: true, openSheet: true }) {
       }
 
       docs.forEach((doc, idx) => {
-        const openDocLb = () => openLightbox(doc.img, doc.title, person.genRoman, doc.desc || ed.heroSubtitle, doc.techNotes);
         const hasGroup = doc.photoLegend && doc.photoLegend.length > 0;
         const hasTech = Boolean(doc.techNotes);
+        const detailCardId = `sheetDocDetail_${idx}`;
+
+        if (doc.isExternalRef) {
+          if (doc.url) {
+            const extLinkEl = document.createElement("a");
+            extLinkEl.href = doc.url;
+            extLinkEl.target = "_blank";
+            extLinkEl.rel = "noopener noreferrer";
+            extLinkEl.referrerPolicy = "no-referrer";
+            extLinkEl.className = "group w-[136px] flex-shrink-0 bg-white hover:bg-amber-50/60 rounded-xl border border-amber-200/90 hover:border-amber-400 p-1.5 text-left transition flex flex-col gap-1.5 shadow-sm";
+            extLinkEl.title = doc.title;
+            extLinkEl.innerHTML = `
+              <div class="relative w-full h-[84px] rounded-lg bg-amber-50/80 border border-amber-200/80 flex flex-col items-center justify-center gap-1 px-2 text-center">
+                <span class="absolute top-1 left-1 text-[9.5px] font-bold bg-slate-900/75 text-white px-1.5 py-0.2 rounded">${idx + 1}</span>
+                <span class="text-lg leading-none">🏛️</span>
+                <span class="text-[10.5px] font-bold text-amber-950 leading-tight">Скан онлайн</span>
+                <span class="text-[10px] font-semibold text-amber-700">Відкрити ↗</span>
+              </div>
+              <div class="text-[11px] font-semibold text-slate-800 leading-tight line-clamp-2">${escapeHtml(doc.title)}</div>
+            `;
+            docsStrip.appendChild(extLinkEl);
+          } else {
+            const refBtn = document.createElement("button");
+            refBtn.type = "button";
+            refBtn.className = "group w-[136px] flex-shrink-0 bg-white hover:bg-slate-50 rounded-xl border border-slate-200/90 hover:border-amber-400 p-1.5 text-left transition flex flex-col gap-1.5 shadow-sm";
+            refBtn.title = doc.title;
+            refBtn.innerHTML = `
+              <div class="relative w-full h-[84px] rounded-lg bg-slate-100 border border-slate-200/90 flex flex-col items-center justify-center gap-1 px-2 text-center">
+                <span class="absolute top-1 left-1 text-[9.5px] font-bold bg-slate-900/75 text-white px-1.5 py-0.2 rounded">${idx + 1}</span>
+                <span class="text-lg leading-none">📜</span>
+                <span class="text-[10.5px] font-bold text-slate-800 leading-tight">Архівний шифр</span>
+                <span class="text-[10px] font-semibold text-slate-500">Див. опис ▾</span>
+              </div>
+              <div class="text-[11px] font-semibold text-slate-800 leading-tight line-clamp-2">${escapeHtml(doc.title)}</div>
+            `;
+            refBtn.addEventListener("click", () => {
+              if (docsDetailList.classList.contains("hidden")) {
+                docsDetailList.classList.remove("hidden");
+                if (toggleDocsDetailBtn) {
+                  toggleDocsDetailBtn.setAttribute("aria-expanded", "true");
+                  toggleDocsDetailBtn.className = docsToggleExpandedClass;
+                  toggleDocsDetailBtn.textContent = "📋 Сховати описи ▴";
+                }
+                if (docsHint) docsHint.classList.add("hidden");
+              }
+              const targetCard = document.getElementById(detailCardId);
+              targetCard?.scrollIntoView({ behavior: "smooth", block: "nearest" });
+            });
+            docsStrip.appendChild(refBtn);
+          }
+
+          const extDetailCard = document.createElement("div");
+          extDetailCard.id = detailCardId;
+          extDetailCard.className = "bg-white rounded-xl p-2.5 border border-slate-200/80 space-y-1.5";
+          extDetailCard.innerHTML = `
+            <div class="flex items-start justify-between gap-2">
+              <span class="text-xs font-semibold text-slate-800 leading-snug"><span class="text-slate-400 mr-1">#${idx + 1}</span>${escapeHtml(doc.title)}</span>
+              ${doc.url
+                ? `<a href="${escapeHtml(doc.url)}" target="_blank" rel="noopener noreferrer" referrerpolicy="no-referrer" class="text-[11px] font-semibold text-amber-800 hover:text-amber-950 whitespace-nowrap flex-shrink-0">↗ Відкрити скан</a>`
+                : `<span class="text-[10.5px] font-semibold text-slate-600 bg-slate-100 border border-slate-200/80 px-1.5 py-0.5 rounded-md whitespace-nowrap flex-shrink-0">📜 Архівний шифр</span>`}
+            </div>
+            ${doc.desc ? `<p class="text-[11.5px] text-slate-600 leading-relaxed">${sanitizeHtml(doc.desc)}</p>` : ""}
+            ${hasTech ? `<div class="pt-1.5 border-t border-slate-100 text-[11px] text-slate-600 leading-relaxed"><strong class="text-slate-700">🔬 Технічні деталі / зворот:</strong> ${sanitizeHtml(doc.techNotes)}</div>` : ""}
+          `;
+          docsDetailList.appendChild(extDetailCard);
+          return;
+        }
+
+        const openDocLb = () => openLightbox(doc.img, doc.title, person.genRoman, doc.desc || ed.heroSubtitle, doc.techNotes);
 
         // Compact filmstrip card
         const thumbBtn = document.createElement("button");
@@ -1934,6 +2035,7 @@ function selectPerson(personId, options = { center: true, openSheet: true }) {
 
         // Detailed caption card (shown when user toggles "Описи ▾")
         const detailCard = document.createElement("div");
+        detailCard.id = detailCardId;
         detailCard.className = "bg-white rounded-xl p-2.5 border border-slate-200/80 space-y-1.5";
         detailCard.innerHTML = `
           <div class="flex items-start justify-between gap-2">
