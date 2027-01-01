@@ -115,7 +115,7 @@
     #docLightboxModal .source-ext-link:hover {
       color: #bae6fd;
     }
-    /* Fix Leaflet z-index & narrow mobile (320px) popup geometry */
+    /* Map overlay layering & narrow mobile popup geometry */
     .leaflet-pane { z-index: 10 !important; }
     .leaflet-top, .leaflet-bottom { z-index: 20 !important; }
     .leaflet-popup-content-wrapper {
@@ -175,7 +175,7 @@
         <span class="text-[10.5px] font-bold uppercase tracking-wider text-amber-800 bg-amber-50 border border-amber-200/80 px-2.5 py-1 rounded-lg">Приватний сімейний портал</span>
         <h2 class="text-xl font-bold font-serif-editorial text-slate-900 mt-2.5">Родинний архів</h2>
         <p class="text-xs text-slate-500 mt-1 leading-relaxed">
-          Захищене сховище сімейної історії та документів (AES-256-GCM)
+          Захищене сховище сімейної історії та документів
         </p>
       </div>
 
@@ -276,7 +276,7 @@
   <!-- ==================== MAIN WORKSPACE ==================== -->
   <main class="flex-1 flex flex-col relative">
 
-    <!-- ==================== VIEW 1: INTERACTIVE D3 FAMILY TREE ==================== -->
+    <!-- ==================== VIEW 1: INTERACTIVE TREE ==================== -->
     <section id="view-tree" class="relative flex-1 flex flex-col h-[calc(100dvh-7.5rem)] md:h-[calc(100dvh-4rem)] overflow-hidden">
 
       <!-- Floating Top Filter Pills (Branch Focus) -->
@@ -307,9 +307,9 @@
         </div>
       </div>
 
-      <!-- Interactive D3 Zoom & Pan Viewport -->
+      <!-- Interactive Viewport -->
       <div id="treeViewport" class="flex-1 w-full h-full canvas-grid-bg relative overflow-hidden cursor-grab active:cursor-grabbing touch-none select-none">
-        <!-- Transformed Layer (driven by d3.zoom) -->
+        <!-- Transformed Layer -->
         <div id="treeZoomLayer" class="absolute top-0 left-0 origin-top-left will-change-transform" style="width: 4120px; height: 1740px;">
           <!-- SVG Layer for Generation Bands, Bezier Connections & Marriage Badges -->
           <svg id="treeSvgLayer" width="4120" height="1740" class="absolute inset-0 pointer-events-none overflow-visible"></svg>
@@ -477,7 +477,7 @@
       </div>
     </section>
 
-    <!-- ==================== VIEW 3: INTERACTIVE MIGRATION MAP ==================== -->
+    <!-- ==================== VIEW 3: MAP VIEW ==================== -->
     <section id="view-map" class="hidden flex-1 max-w-7xl w-full mx-auto px-2 py-4 sm:px-6 sm:py-5 space-y-5">
       <div class="bg-white rounded-3xl p-3 sm:p-6 shadow-sm border border-slate-200/80">
         <div class="flex flex-col lg:flex-row lg:items-center lg:justify-between gap-3 border-b border-slate-100 pb-4">
@@ -542,7 +542,7 @@
       </div>
     </section>
 
-    <!-- ==================== VIEW 5: PRUSSIAN LEGEND & RESEARCH DIRECTIONS ==================== -->
+    <!-- ==================== VIEW 5: LEGEND & RESEARCH DIRECTIONS ==================== -->
     <section id="view-mystery" class="hidden flex-1 max-w-5xl w-full mx-auto px-4 py-6 sm:px-6 space-y-6">
       <!-- Part 1: 4 Steps of the Family Legend -->
       <div class="bg-white rounded-3xl p-5 sm:p-7 shadow-sm border border-slate-200/80">
@@ -604,7 +604,7 @@
     </button>
   </nav>
 
-  <!-- ==================== FULLSCREEN ZOOMABLE LIGHTBOX MODAL ==================== -->
+  <!-- ==================== LIGHTBOX MODAL ==================== -->
   <div id="docLightboxModal" class="fixed inset-0 z-50 hidden bg-slate-950/95 backdrop-blur-md flex flex-col justify-between p-2 sm:p-4 select-none">
     <div class="flex items-center justify-between gap-2 text-white max-w-6xl w-full mx-auto bg-slate-900/90 border border-slate-800/90 rounded-xl px-2.5 py-1.5 z-10">
       <div class="flex items-center gap-2 min-w-0 flex-1">
@@ -627,7 +627,7 @@
     <div id="lightboxCaption" class="text-left text-xs text-slate-200 max-w-5xl w-full mx-auto bg-slate-900/95 px-3.5 py-2.5 sm:px-4 sm:py-3 rounded-2xl border border-slate-800 z-10 leading-relaxed max-h-[34dvh] overflow-y-auto space-y-2"></div>
   </div>
 
-  <script src="js/data.enc.js?v=7e8ca577db5b"></script>
-  <script src="js/app.js?v=41"></script>
+  <script src="js/data.enc.js?v=5d59704dddac"></script>
+  <script src="js/app.js?v=42"></script>
 </body>
 </html>

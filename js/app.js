@@ -1,5 +1,4 @@
-// Інтерактивний родинний портал (Apple/Editorial Light Style)
-// D3.js v7 (Pinch-to-Zoom + SVG Cubic Bezier Tree) • Bottom Sheet Inspector • Visual Timeline • Leaflet Map • Panzoom Lightbox
+// Client application
 
 let currentTab = "tree";
 let currentPersonId = null;
@@ -28,7 +27,7 @@ const pendingBlobPromises = new Map();
 const CARD_WIDTH = 228;
 const CARD_HEIGHT = 86;
 
-// ==================== HTML ESCAPING & SANITIZATION (DOM-XSS PROTECTION) ====================
+// ==================== OUTPUT ESCAPING ====================
 function escapeHtml(val) {
   return String(val ?? "")
     .replace(/&/g, "&amp;")
@@ -80,7 +79,7 @@ function maskLivingDatesInText(text, person) {
   return raw.replace(/\b(\d{1,2})\.(\d{2})\.(19\d{2}|20\d{2})\b/g, "$3");
 }
 
-// ==================== ENCRYPTED MEDIA ASSET LOADER (AES-256-GCM BLOB CACHE) ====================
+// ==================== MEDIA LOADER ====================
 const TRANSPARENT_PIXEL = "data:image/gif;base64,R0lGODlhAQABAIAAAAAAAP///yH5BAEAAAAALAAAAAABAAEAAAIBRAA7";
 const ARCHIVE_BUNDLE_AAD = "family-archive-v4:bundle";
 const ARCHIVE_BUNDLE_KEY_INFO = "family-archive-v4:bundle-key";
@@ -190,7 +189,7 @@ function hydrateEncryptedImages(container) {
   });
 }
 
-// ==================== D3.JS + SVG + HTML HYBRID INTERACTIVE TREE ====================
+// ==================== TREE VIEW ====================
 const LAYOUT_SPOUSE_DX = 285;
 const LAYOUT_SIBLING_DX = 264;
 const LAYOUT_MIN_GAP = 276;
@@ -2246,12 +2245,12 @@ function renderTimeline(eraFilter = "all") {
   });
 }
 
-// ==================== INTERACTIVE LEAFLET MAP ====================
+// ==================== MAP VIEW ====================
 function getMapPopupOptions() {
   const mapEl = document.getElementById("familyLeafletMap");
   const viewportFallback = Math.max(240, (window.innerWidth || 320) - 40);
   const mapW = (mapEl && mapEl.clientWidth > 0) ? mapEl.clientWidth : viewportFallback;
-  // Account for .leaflet-popup-content horizontal margins (44px) + breathing room inside narrow 320px screens
+  // Account for popup horizontal margins and padding on narrow screens
   const maxW = Math.max(155, Math.min(256, Math.floor(mapW - 76)));
   const minW = Math.min(145, maxW);
   return {
@@ -2733,7 +2732,7 @@ function switchTab(tabName) {
   }
 }
 
-// ==================== NON-EXTRACTABLE CRYPTOKEY STORAGE (INDEXEDDB) ====================
+// ==================== SESSION STORAGE ====================
 const KEY_DB_NAME = "family_archive_keystore_v4";
 const KEY_STORE_NAME = "keys";
 const KEY_RECORD_ID = "active_aes_key";
@@ -2782,7 +2781,7 @@ async function saveCryptoKeyToIndexedDB(keys, bundle) {
     try {
       await putRecord({ hkdfKey: keys.hkdfKey, ...baseRecord });
     } catch (cloneErr) {
-      // Fallback for browsers that disallow structured cloning of HKDF CryptoKey
+      // Fallback when key storage cannot clone optional handle
       await putRecord(baseRecord);
     }
     db.close();
@@ -2837,7 +2836,7 @@ async function clearStoredCryptoKey() {
   } catch (e) {}
 }
 
-// ==================== INITIALIZATION & AES-256-GCM FAMILY ACCESS GATE ====================
+// ==================== INITIALIZATION & ACCESS GATE ====================
 let portalInitialized = false;
 let unlockInProgress = false;
 
@@ -3113,7 +3112,7 @@ async function lockAndExitArchive() {
 }
 
 window.addEventListener("DOMContentLoaded", async () => {
-  // Always remove legacy base64 PIN from localStorage and obsolete v3 keystore DB
+  // Clear legacy client storage entries
   try { localStorage.removeItem("family_archive_session_v2"); } catch (e) {}
   try { window.indexedDB?.deleteDatabase("family_archive_keystore_v3"); } catch (e) {}
 
@@ -3150,7 +3149,7 @@ window.addEventListener("DOMContentLoaded", async () => {
       return;
     }
 
-    // Rate-limit exponential backoff delay on failed attempt (1.5s .. 15s)
+    // Delay before retrying after failed attempt
     failedUnlockAttempts += 1;
     const delayMs = Math.min(1500 * Math.pow(2, failedUnlockAttempts - 1), 15000);
     await new Promise(r => setTimeout(r, delayMs));
@@ -3358,7 +3357,7 @@ window.addEventListener("DOMContentLoaded", async () => {
     }
   });
 
-  // Try restoring non-extractable HKDF/AES CryptoKeys from IndexedDB if user previously checked "Remember on this device"
+  // Restore saved session if enabled
   let isIdleLocked = false;
   try { isIdleLocked = sessionStorage.getItem(IDLE_LOCK_FLAG) === "1"; } catch (e) {}
   const bundle = window.ENCRYPTED_FAMILY_ARCHIVE;
